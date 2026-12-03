@@ -123,7 +123,7 @@ namespace FieldCodes.Cad.Ui
                 var parts = column.Split('|');
                 _list.Columns.Add(parts[0], int.Parse(parts[1], CultureInfo.InvariantCulture));
             }
-            _list.SelectedIndexChanged += (s, e) => OnSelected();
+            _list.SelectedIndexChanged += (s, e) => { if (!_loading) OnSelected(); };
             _list.DoubleClick += (s, e) => Highlight(true);
             split.Panel1.Controls.Add(_list);
 
@@ -351,6 +351,15 @@ namespace FieldCodes.Cad.Ui
 
         private void FillList()
         {
+            // Rebuilding the list clears and re-selects rows, which fires
+            // _list.SelectedIndexChanged. Suppress OnSelected while we do it, or a
+            // highlight -> RefreshForm -> FillList -> reselect cycle loops forever
+            // (the continuous viewport flash). Restore the prior flag so a refresh
+            // that is already "loading" stays that way.
+            var wasLoading = _loading;
+            _loading = true;
+            try
+            {
             var selected = new HashSet<string>(SelectedResults().Select(r => r.Handle), StringComparer.OrdinalIgnoreCase);
             _list.BeginUpdate();
             _list.Items.Clear();
@@ -380,6 +389,8 @@ namespace FieldCodes.Cad.Ui
                 }
             }
             _list.EndUpdate();
+            }
+            finally { _loading = wasLoading; }
         }
 
         private static double Units(ComparisonResult result) { return result.UnitsPerFoot > 0 ? result.UnitsPerFoot : 1.0; }
