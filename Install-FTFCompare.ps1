@@ -110,8 +110,10 @@ $builtDll = Join-Path $RepoDir 'src\FieldCodes.Cad\bin\Debug\net48\FieldCodes.Ca
 # ----------------------------------------------------------------- 3. build + tests (install untouched)
 Info 'Building FTFCOMPARE against Civil 3D 2024 and running the tests'
 try {
-    $buildArgs = @('-C3D2024', $C3D2024, '-SkipInstall', '-SkipSmoke')
-    if ($SkipTests) { $buildArgs += '-SkipTests' }
+    # Named (hashtable) splat so each value binds to its parameter by NAME. An array
+    # splat binds positionally, which sent the C3D path to [int]$SmokeTimeoutSeconds.
+    $buildArgs = @{ C3D2024 = $C3D2024; SkipInstall = $true; SkipSmoke = $true }
+    if ($SkipTests) { $buildArgs['SkipTests'] = $true }
     & (Join-Path $deploy 'build-install-test.ps1') @buildArgs
     if ($LASTEXITCODE -ne 0) { throw "the build/test step returned exit code $LASTEXITCODE" }
 } catch {
