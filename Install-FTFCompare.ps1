@@ -12,6 +12,7 @@
   Civil 3D 2024, PowerShell 5.1+ (Windows has it).
 
     (default)   validate + install the comparison build (auto-rollback on failure)
+    -Update     pull the latest fixes, rebuild + reinstall in place (no new backup)
     -Restore    put your production FieldToFinish install back
 
 .EXAMPLE
@@ -24,7 +25,8 @@ param(
     [string]$Branch  = 'claude/tdle-compare-prod',
     [string]$C3D2024 = 'C:\Program Files\Autodesk\AutoCAD 2024',
     [switch]$SkipTests,
-    [switch]$Restore
+    [switch]$Restore,
+    [switch]$Update
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,8 +127,12 @@ if (-not (Test-Path -LiteralPath $builtDll)) { Die "The build reported success b
 Good 'Build and tests passed'
 
 # ----------------------------------------------------------------- 4. back up the existing install
+# -Update reinstalls the comparison build in place and does NOT take a new backup,
+# so your real production backup from the first run is never overwritten.
 $backupPath = $null
-if (Test-Path -LiteralPath $bundle) {
+if ($Update) {
+    Info 'Update mode: reinstalling the comparison build in place (production backup from the first run left as-is)'
+} elseif (Test-Path -LiteralPath $bundle) {
     Info 'Backing up your current FieldToFinish install'
     $backupPath = "$bundle.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     Copy-Item -LiteralPath $bundle -Destination $backupPath -Recurse -Force
@@ -150,12 +156,22 @@ try {
     if ($backupPath -and (Test-Path -LiteralPath $backupPath)) {
         Copy-Item -LiteralPath $backupPath -Destination $bundle -Recurse -Force
         Write-Host 'Rolled back: your production FieldToFinish install has been restored.' -ForegroundColor Green
+    } elseif ($Update) {
+        Write-Host 'The comparison build is not installed now. Your production backup from the first run is intact --' -ForegroundColor Yellow
+        Write-Host 'run with -Restore to put production back.' -ForegroundColor Yellow
     }
     exit 1
 }
 Good 'Comparison build installed'
 
-# ----------------------------------------------------------------- done
+if ($Update) {
+    Write-Host ''
+    Good 'Updated. Close and reopen Civil 3D 2024 to load the new build (a loaded assembly is never released).'
+    Write-Host 'To return to production later:  powershell -ExecutionPolicy Bypass -File .\Install-FTFCompare.ps1 -Restore'
+    return
+}
+
+# ----------------------------------------------------------------- done (first install)
 Write-Host ''
 Write-Host '============================================================' -ForegroundColor Green
 Write-Host ' FTFCOMPARE is installed.' -ForegroundColor Green
