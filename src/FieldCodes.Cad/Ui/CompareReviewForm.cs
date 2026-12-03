@@ -109,6 +109,10 @@ namespace FieldCodes.Cad.Ui
                 CompareSession.LastMessage = n + " unresolved result(s) set to keep plotting (nothing stops plotting).";
                 return true;
             })));
+            filterRow.Controls.Add(Small("Approve all matches", (s, e) => ApproveBulk("all matches in view", DisplayedResults(), true, false)));
+            filterRow.Controls.Add(Small("Approve all partial", (s, e) => ApproveBulk("all partial in view", DisplayedResults(), false, true)));
+            filterRow.Controls.Add(Small("Approve selected", (s, e) => ApproveBulk("the selection", SelectedResults(), true, true)));
+            filterRow.Controls.Add(Small("Approve by category", (s, e) => ApproveByCategory()));
             bar.Controls.Add(filterRow);
 
             // ---- list and detail -----------------------------------------------
@@ -266,6 +270,45 @@ namespace FieldCodes.Cad.Ui
                 CompareSession.LastMessage = n + " decision(s) recorded (" + decision + "). Apply approved changes when ready.";
                 return true;
             });
+        }
+
+        /// <summary>The feature results currently shown in the list, i.e. the ones that pass the
+        /// active filter and search -- bulk approval acts on exactly what you see.</summary>
+        private IEnumerable<FeatureResult> DisplayedResults()
+        {
+            return _list.Items.Cast<ListViewItem>().Select(i => i.Tag as FeatureResult).Where(r => r != null);
+        }
+
+        /// <summary>Bulk-approve the matched and/or partial rows in a set, leaving discrepancies,
+        /// review and not-evaluated items untouched. Matched rows become Accept match, partial
+        /// rows become Accept partial. Nothing is applied until FTFCOMPAREAPPLY.</summary>
+        private void ApproveBulk(string label, IEnumerable<FeatureResult> rows, bool matches, bool partials)
+        {
+            var list = rows.ToList();
+            var m = matches ? list.Where(r => r.EffectiveStatus == MatchStatus.Matched).Select(r => r.Handle).ToList() : new List<string>();
+            var p = partials ? list.Where(r => r.EffectiveStatus == MatchStatus.Partial).Select(r => r.Handle).ToList() : new List<string>();
+            if (m.Count + p.Count == 0) { _message.Text = "No matched or partial rows to approve (" + label + ")."; return; }
+            Post("approve " + label, (db, tr, ed) =>
+            {
+                var n = 0;
+                if (m.Count > 0) n += CompareSession.Decide(m, ReviewDecision.AcceptMatch, "bulk approve: " + label);
+                if (p.Count > 0) n += CompareSession.Decide(p, ReviewDecision.AcceptPartial, "bulk approve: " + label);
+                CompareSession.SaveDecisions(db, tr);
+                CompareSession.LastMessage = "Approved " + n + " of " + (m.Count + p.Count) + " (" + m.Count + " match, " + p.Count +
+                                             " partial) -- " + label + ". Discrepancies and review items left for review; FTFCOMPAREAPPLY when ready.";
+                return true;
+            });
+        }
+
+        /// <summary>Approve every displayed row sharing the selected row's category (matched and
+        /// partial). Respects the active filter, since it acts on displayed rows.</summary>
+        private void ApproveByCategory()
+        {
+            var sel = SelectedResults();
+            if (sel.Count == 0) { _message.Text = "Select a row first -- Approve by category approves every displayed row of that row's category."; return; }
+            var category = sel[0].Category ?? string.Empty;
+            var rows = DisplayedResults().Where(r => string.Equals(r.Category ?? string.Empty, category, StringComparison.OrdinalIgnoreCase));
+            ApproveBulk("category '" + (string.IsNullOrEmpty(category) ? "(unmapped)" : category) + "'", rows, true, true);
         }
 
         private void OnSelected()
