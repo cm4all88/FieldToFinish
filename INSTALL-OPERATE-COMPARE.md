@@ -1,59 +1,41 @@
 # FTFCOMPARE — install side-by-side and operate on TDLE
 
-Branch: `integration`. Goal: compare our traditional survey against the SUE
-consultant's mapping, move our duplicates to nonplot, keep our unique features
-plotting — without disrupting your installed FieldToFinish, and fully reversible.
+Branch: `claude/tdle-compare-prod` (this is `integration` plus the installer and
+this guide — it has the full compare engine). Goal: compare our traditional
+survey against the SUE consultant's mapping, move our duplicates to nonplot, keep
+our unique features plotting — without disrupting your installed FieldToFinish,
+and fully reversible.
 
 Prerequisites (you already have these): Civil 3D 2024, the .NET 8 SDK (compiler
 only), PowerShell 5.1+. Run every script with Civil 3D **closed**.
 
 ---
 
-## 1. Compile + run the comparison tests (safe — no install)
+## 1. Install (one script)
+
+Download `Install-FTFCompare.ps1` and run it with Civil 3D **closed**:
 
 ```
-git fetch origin
-git checkout integration
-git pull
-.\deploy\compare-prod.ps1 -Build
+powershell -ExecutionPolicy Bypass -File .\Install-FTFCompare.ps1
 ```
 
-This compiles the plugin against your Civil 3D 2024 assemblies and runs the full
-unit suite (≈3,117 tests, including the compare tests). It installs nothing.
+That one command does everything: fetches `claude/tdle-compare-prod`, checks
+Civil 3D 2024 is installed, builds FTFCOMPARE and runs the tests, backs up your
+existing FieldToFinish install, and installs the comparison build **only after**
+the build and tests pass — rolling back automatically if anything fails.
 
-- Ends with the unit tests passing and prints the DLL path → **item 1 (compiles
-  against C3D 2024) and the comparison tests are green.**
-- A compile error means an Autodesk API member differs from what the code
-  expects — send me the file and line and I'll correct it.
-
-Optional headless smoke (extra confidence, still no production disruption):
-`.\deploy\compare-prod.ps1 -Off` then `.\tests\LiveSmoke\run-compare.ps1`, then
-`-On` when done.
-
----
-
-## 2. Install the build side-by-side (reversible)
-
-Your production FTF and this build share the same command names, so park
-production for the test session:
+To get your production FieldToFinish back afterward:
 
 ```
-.\deploy\compare-prod.ps1 -Off          # parks your production bundle (rename aside)
-.\deploy\build-install-test.ps1 -SkipSmoke   # builds + installs the integration build
+powershell -ExecutionPolicy Bypass -File .\Install-FTFCompare.ps1 -Restore
 ```
 
-Start Civil 3D 2024 — the Boundary ribbon shows a **Record Comparison** panel and
-`FTFCOMPARE` is available. (Lighter option: skip the install, and instead
-`NETLOAD` the DLL path that `-Build` printed.)
+If the build throws a compile error, send me the file + line it prints and I'll
+fix it; your install is left untouched in that case.
 
-When you're done testing, restore production:
-
-```
-.\deploy\install-dev.ps1 -Uninstall
-.\deploy\compare-prod.ps1 -On           # restores your production bundle
-```
-
-Nothing of your production install is lost — parking is a rename, undone by `-On`.
+*(Lower-level helpers `deploy\compare-prod.ps1`, `deploy\build-install-test.ps1`
+and `deploy\install-dev.ps1` still exist if you ever want to run the steps by
+hand, but the one script above is all you need.)*
 
 ---
 
