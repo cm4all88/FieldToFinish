@@ -176,6 +176,12 @@ namespace FieldCodes.Compare
         [JsonProperty("lineOffsetToleranceFeet")] public double? LineOffsetToleranceFeet { get; set; }
         [JsonProperty("angleToleranceDegrees")] public double? AngleToleranceDegrees { get; set; }
         [JsonProperty("elevationToleranceFeet")] public double? ElevationToleranceFeet { get; set; }
+        /// <summary>Face-to-center radial offset (feet). When set, the category is treated as a
+        /// circular feature surveyed at its face while the consultant marks its centre: the search
+        /// and clean-match distances are widened by this amount, and more than one candidate inside
+        /// that distance is flagged for review rather than auto-matched. Unset: not a circular
+        /// face-to-center feature.</summary>
+        [JsonProperty("faceOffsetFeet")] public double? FaceOffsetFeet { get; set; }
 
         [JsonProperty("survey")] public SourceMapping Survey { get; set; }
         [JsonProperty("consultant")] public SourceMapping Consultant { get; set; }
@@ -206,6 +212,14 @@ namespace FieldCodes.Compare
 
     /// <summary>The nonplot layers comparison moves duplicate survey objects to. Fixed set,
     /// never one per run, so re-running cannot accumulate layers.</summary>
+    /// <summary>A case-insensitive token substitution applied to a suppressed layer's name,
+    /// e.g. { "from": "FDEMO", "to": "NONPLOT" }.</summary>
+    public sealed class LayerNameReplacement
+    {
+        [JsonProperty("from")] public string From { get; set; }
+        [JsonProperty("to")] public string To { get; set; }
+    }
+
     public sealed class NonplotLayerNames
     {
         public const string ModeSuffix = "Suffix";
@@ -216,6 +230,11 @@ namespace FieldCodes.Compare
         /// source layer's colour. "Fixed": the five named layers below, by kind.</summary>
         [JsonProperty("mode")] public string Mode { get; set; }
         [JsonProperty("suffix")] public string Suffix { get; set; }
+        /// <summary>Token substitutions applied to a source layer name before the suffix, so a
+        /// suppressed layer keeps its structure but swaps a designation (e.g. FDEMO -> NONPLOT).
+        /// When a replacement changes the name, that replaced name IS the nonplot layer and the
+        /// suffix is not appended; otherwise the suffix is appended as usual.</summary>
+        [JsonProperty("replace")] public List<LayerNameReplacement> Replace { get; set; }
         /// <summary>A COGO point whose point style pins the marker to a fixed layer would keep
         /// plotting after a layer change alone. True: it gets the comparison's own point style
         /// (marker and label following the point's layer). False: it is left for a person,
@@ -233,6 +252,7 @@ namespace FieldCodes.Compare
         {
             Mode = ModeSuffix;
             Suffix = "-NP";
+            Replace = new List<LayerNameReplacement> { new LayerNameReplacement { From = "FDEMO", To = "NONPLOT" } };
             RestyleFixedMarkerPoints = true;
             Point = "PMX-COMP-NP-POINT";
             Line = "PMX-COMP-NP-LINE";
@@ -251,8 +271,28 @@ namespace FieldCodes.Compare
         public string For(string sourceLayer, string fixedName)
         {
             if (!UseSuffix || string.IsNullOrWhiteSpace(sourceLayer)) return fixedName;
+            var replaced = ApplyReplacements(sourceLayer);
+            if (!string.Equals(replaced, sourceLayer, StringComparison.OrdinalIgnoreCase)) return replaced;
             if (IsNonplotName(sourceLayer)) return sourceLayer;
             return sourceLayer + Suffix;
+        }
+
+        /// <summary>Apply the configured token substitutions (e.g. FDEMO -> NONPLOT), case-
+        /// insensitively, keeping the rest of the layer name intact.</summary>
+        public string ApplyReplacements(string layer)
+        {
+            if (Replace == null || string.IsNullOrEmpty(layer)) return layer;
+            var result = layer;
+            foreach (var r in Replace)
+            {
+                if (r == null || string.IsNullOrEmpty(r.From)) continue;
+                result = System.Text.RegularExpressions.Regex.Replace(
+                    result,
+                    System.Text.RegularExpressions.Regex.Escape(r.From),
+                    (r.To ?? string.Empty).Replace("$", "$$"),
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
+            return result;
         }
 
         /// <summary>One of the five fixed names.</summary>
@@ -555,6 +595,9 @@ namespace FieldCodes.Compare
         public double LineOffsetTolerance(CategoryRule c) { return c != null && c.LineOffsetToleranceFeet.HasValue ? c.LineOffsetToleranceFeet.Value : Tolerances.LineOffsetFeet; }
         public double AngleTolerance(CategoryRule c) { return c != null && c.AngleToleranceDegrees.HasValue ? c.AngleToleranceDegrees.Value : Tolerances.AngleDegrees; }
         public double ElevationTolerance(CategoryRule c) { return c != null && c.ElevationToleranceFeet.HasValue ? c.ElevationToleranceFeet.Value : Tolerances.ElevationFeet; }
+        /// <summary>The face-to-center radial offset for a category (feet), or 0 when it is not a
+        /// circular face-to-center feature.</summary>
+        public double FaceOffset(CategoryRule c) { return c != null && c.FaceOffsetFeet.HasValue ? c.FaceOffsetFeet.Value : 0.0; }
 
         public bool IsIgnored(CompareFeature f)
         {
@@ -591,6 +634,7 @@ namespace FieldCodes.Compare
                 if (c.PointToleranceFeet.HasValue && c.PointToleranceFeet.Value <= 0) problems.Add("Category '" + c.Key + "': pointToleranceFeet must be positive.");
                 if (c.PointDiscrepancyFeet.HasValue && c.PointDiscrepancyFeet.Value <= 0) problems.Add("Category '" + c.Key + "': pointDiscrepancyFeet must be positive.");
                 if (c.LineOffsetToleranceFeet.HasValue && c.LineOffsetToleranceFeet.Value <= 0) problems.Add("Category '" + c.Key + "': lineOffsetToleranceFeet must be positive.");
+                if (c.FaceOffsetFeet.HasValue && c.FaceOffsetFeet.Value < 0) problems.Add("Category '" + c.Key + "': faceOffsetFeet cannot be negative.");
             }
             foreach (var layer in NonplotLayers.All)
                 if (string.IsNullOrWhiteSpace(layer)) problems.Add("Every nonplot layer needs a name.");
@@ -649,6 +693,7 @@ namespace FieldCodes.Compare
             if (NonplotLayers == null) NonplotLayers = new NonplotLayerNames();
             if (string.IsNullOrEmpty(NonplotLayers.Mode)) NonplotLayers.Mode = NonplotLayerNames.ModeSuffix;
             if (NonplotLayers.Suffix == null) NonplotLayers.Suffix = "-NP";
+            if (NonplotLayers.Replace == null) NonplotLayers.Replace = new NonplotLayerNames().Replace;
             if (Review == null) Review = new ReviewMarks();
             if (Trim == null) Trim = new TrimRules();
             if (Trim.LimitsLayers == null) Trim.LimitsLayers = new TrimRules().LimitsLayers;

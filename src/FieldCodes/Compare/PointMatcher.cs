@@ -18,7 +18,13 @@ namespace FieldCodes.Compare
             var r = FeatureResult.From(s);
             var profile = ctx.Profile;
             var category = profile.Category(s.Class.Category);
-            var tol = ctx.Feet(profile.PointTolerance(category));
+            // Face-to-center: some features are surveyed at the face (a pole, tree, hydrant) while
+            // the consultant marks the centre, so the two sit about one radius apart. When the
+            // category configures a face offset, widen the search and clean-match distances by it.
+            // We never move our point or guess a direction -- the acceptance is symmetric.
+            var isCircular = category != null && category.FaceOffsetFeet.HasValue;
+            var faceOffset = isCircular ? ctx.Feet(category.FaceOffsetFeet.Value) : 0.0;
+            var tol = ctx.Feet(profile.PointTolerance(category)) + faceOffset;
             var elevTol = ctx.Feet(profile.ElevationTolerance(category));
 
             if (ctx.IsOutsideLimits(s.Position))
@@ -43,6 +49,21 @@ namespace FieldCodes.Compare
 
             if (same.Count > 0)
             {
+                // A widened face-to-center tolerance can admit more than one candidate. Rather than
+                // accept the nearest, flag the competition for a person to resolve.
+                if (isCircular && same.Count >= 2 && same[1].Distance <= tol)
+                {
+                    r.Status = MatchStatus.NeedsReview;
+                    r.Confidence = 0.4;
+                    r.MatchedIds.Add(same[0].Feature.Id);
+                    r.MatchedHandles.Add(HandleOf(same[0].Feature));
+                    r.HorizontalOffset = same[0].Distance;
+                    r.Note(string.Format(CultureInfo.InvariantCulture,
+                        "{0} consultant {1} within the face-to-center tolerance ({2:0.00} and {3:0.00} ft away); competing candidates -- confirm the right one",
+                        same.Count, category != null ? category.Name : s.Class.Category,
+                        same[0].Distance / ctx.UnitsPerFoot, same[1].Distance / ctx.UnitsPerFoot));
+                    return r;
+                }
                 var best = same[0];
                 r.Status = MatchStatus.Matched;
                 r.MatchedIds.Add(best.Feature.Id);
@@ -63,7 +84,7 @@ namespace FieldCodes.Compare
 
                 // Beyond the discrepancy tolerance it is the same feature in a different
                 // place: ours keeps plotting, is clouded in the drawing and listed in the report.
-                var discrepancyTol = ctx.Feet(profile.PointDiscrepancyTolerance(category));
+                var discrepancyTol = ctx.Feet(profile.PointDiscrepancyTolerance(category)) + faceOffset;
                 if (best.Distance > discrepancyTol)
                 {
                     r.Status = MatchStatus.Discrepancy;
