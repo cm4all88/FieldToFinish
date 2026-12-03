@@ -149,4 +149,88 @@ public sealed class FootprintTests
         Assert.True(g.MatchesPoint(new CPoint(10.5, 3), 1.0, 2.0));  // 0.5 ft outside, within perimeter tol
         Assert.False(g.MatchesPoint(new CPoint(20, 3), 1.0, 2.0));   // far outside both tolerances
     }
+
+    // --------------------------------------------- end-to-end through the real engine
+
+    private static CompareDataset VaultCorners(params (string H, double X, double Y)[] corners)
+    {
+        var s = CF.Survey();
+        foreach (var c in corners) s.Add(CF.Cogo(c.H, "VAULT", c.X, c.Y, 0));
+        return s;
+    }
+
+    [Fact]
+    public void FourVaultCornersAreComparedAsOneStructureMatchingASingleConsultantVault()
+    {
+        var s = VaultCorners(("P1", 0, 0), ("P2", 4, 0), ("P3", 4, 2), ("P4", 0, 2));
+        var c = CF.Consultant();
+        c.Add(CF.Block("C1", "V-UTIL-VAULT-E", "VAULT", 2, 1)); // their single vault, at the centroid
+        var result = CF.Run(s, c);
+
+        // ONE review item for the whole structure, carrying every member.
+        var group = Assert.Single(result.Results.Where(r => r.IsFootprintGroup));
+        Assert.Equal(MatchStatus.Matched, group.Status);
+        Assert.Equal(new[] { "P1", "P2", "P3", "P4" }, group.GroupMemberHandles.OrderBy(h => h).ToArray());
+
+        // No corner is matched or suppressed on its own (no duplicate/conflicting decisions).
+        Assert.DoesNotContain(result.Results, r => !r.IsFootprintGroup &&
+            (r.Handle == "P2" || r.Handle == "P3" || r.Handle == "P4"));
+    }
+
+    [Fact]
+    public void AVaultWithNoConsultantEquivalentKeepsPlottingAsOneResult()
+    {
+        var s = VaultCorners(("P1", 0, 0), ("P2", 4, 0), ("P3", 4, 2), ("P4", 0, 2));
+        var result = CF.Run(s, CF.Consultant());
+        var group = Assert.Single(result.Results.Where(r => r.IsFootprintGroup));
+        Assert.Equal(MatchStatus.Missing, group.Status);
+    }
+
+    [Fact]
+    public void AnAmbiguousVaultGroupingGoesToReviewNeverAutoSuppressed()
+    {
+        // Two 4x4 vault quads whose nearest corners chain into one cluster spanning 22 ft (> 20)
+        // -> one Ambiguous structure -> NeedsReview, and no nonplot change is planned.
+        var s = VaultCorners(("P1", 0, 0), ("P2", 4, 0), ("P3", 4, 4), ("P4", 0, 4),
+                             ("P5", 18, 0), ("P6", 22, 0), ("P7", 22, 4), ("P8", 18, 4));
+        var p = CF.Profile();
+        var result = CF.Run(s, CF.Consultant(), p);
+        var group = Assert.Single(result.Results.Where(r => r.IsFootprintGroup));
+        Assert.Equal(MatchStatus.NeedsReview, group.Status);
+
+        var plan = ChangePlanner.Build(result, p);
+        Assert.DoesNotContain(plan.Changes, ch => string.Equals(ch.Handle, group.Handle, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void TheStructurePlanCarriesEveryMemberHandleSoAllSuppressTogether()
+    {
+        var p = CF.Profile();
+        var s = VaultCorners(("P1", 0, 0), ("P2", 4, 0), ("P3", 4, 2), ("P4", 0, 2));
+        var c = CF.Consultant();
+        c.Add(CF.Block("C1", "V-UTIL-VAULT-E", "VAULT", 2, 1));
+        var result = CF.Run(s, c, p);
+        var group = Assert.Single(result.Results.Where(r => r.IsFootprintGroup));
+
+        // Accept the structure, then the plan is one change that moves every member together.
+        new ReviewDecisionSet().Set(group, ReviewDecision.AcceptMatch, "test");
+        var plan = ChangePlanner.Build(result, p);
+        var change = Assert.Single(plan.Changes.Where(ch => string.Equals(ch.Handle, group.Handle, StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(PlannedAction.Nonplot, change.Action);
+        Assert.Equal(new[] { "P1", "P2", "P3", "P4" }, change.GroupMemberHandles.OrderBy(h => h).ToArray());
+    }
+
+    [Fact]
+    public void ALoneVaultCentrePointIsStillComparedAsAnOrdinaryPointNotAFootprint()
+    {
+        // A single vault shot (one centre point, not corners) must NOT be forced into a footprint
+        // review: it stays an ordinary point and matches the consultant's vault normally.
+        var s = CF.Survey();
+        s.Add(CF.Cogo("P1", "VAULT", 10, 10, 0));
+        var c = CF.Consultant();
+        c.Add(CF.Block("C1", "V-UTIL-VAULT-E", "VAULT", 10, 10));
+        var result = CF.Run(s, c);
+        Assert.DoesNotContain(result.Results, r => r.IsFootprintGroup);
+        Assert.Equal(MatchStatus.Matched, CF.R(result, "P1").Status);
+    }
 }

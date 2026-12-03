@@ -559,11 +559,11 @@ namespace FieldCodes.Cad.Compare
                 }
                 var stamp = Ownership.Read(entity);
                 if (stamp != null && stamp.Kind == FtfEntityKind.CompareSplit) splits++;
-                if (!entity.Visible && Applied != null && Applied.Find(entity.Handle.ToString()) != null) invisible++;
+                if (!entity.Visible && Applied != null && Applied.FindAnywhere(entity.Handle.ToString()) != null) invisible++;
                 var cogo = entity as Autodesk.Civil.DatabaseServices.CogoPoint;
                 if (cogo != null)
                 {
-                    if (!cogo.IsLabelVisible && Applied != null && Applied.Find(entity.Handle.ToString()) != null) hiddenLabels++;
+                    if (!cogo.IsLabelVisible && Applied != null && Applied.FindAnywhere(entity.Handle.ToString()) != null) hiddenLabels++;
                     try
                     {
                         var style = tr.GetObject(cogo.StyleId, OpenMode.ForRead) as Autodesk.Civil.DatabaseServices.Styles.PointStyle;

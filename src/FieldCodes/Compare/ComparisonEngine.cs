@@ -183,9 +183,22 @@ namespace FieldCodes.Compare
             foreach (var kv in survey.HiddenCounts)
                 result.Issues.Add(new DatasetIssue { Severity = Severity.Info, Code = "HIDDEN", Message = kv.Value + " survey object(s) not shown (" + kv.Key + ") were left out of the comparison." });
 
+            // Footprint pre-pass: corner-surveyed structures (vaults, cabinets, handholes...) are
+            // compared as ONE footprint against the consultant's single point/block and produce one
+            // result for the whole structure. Their members are taken out of the ordinary point and
+            // line pools so no member is matched or suppressed on its own.
+            progress.Stage("Grouping footprint structures");
+            var consumed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var footprintResults = FootprintPrePass(survey, ctx, consumed);
+            foreach (var fr in footprintResults)
+            {
+                result.Results.Add(fr);
+                if (!string.IsNullOrEmpty(fr.FeatureId)) ctx.ResultByFeatureId[fr.FeatureId] = fr;
+            }
+
             // Points, then lines, then annotation (which needs its feature's result).
-            var points = survey.Features.Where(f => f.Kind == FeatureKind.Point).ToList();
-            var lines = survey.Features.Where(f => f.Kind == FeatureKind.Line).ToList();
+            var points = survey.Features.Where(f => f.Kind == FeatureKind.Point && !consumed.Contains(f.Handle ?? string.Empty)).ToList();
+            var lines = survey.Features.Where(f => f.Kind == FeatureKind.Line && !consumed.Contains(f.Handle ?? string.Empty)).ToList();
             var texts = survey.Features.Where(f => f.Kind == FeatureKind.Annotation).ToList();
 
             progress.Stage("Comparing point features");
@@ -227,6 +240,60 @@ namespace FieldCodes.Compare
                 }
             result.ElapsedSeconds = watch.Elapsed.TotalSeconds;
             return result;
+        }
+
+        /// <summary>
+        /// Groups the survey's corner-surveyed footprint structures and emits one result each,
+        /// recording every member handle in <paramref name="consumed"/> so the caller leaves them
+        /// out of ordinary point/line matching. A group is only taken over when it is a real
+        /// footprint -- closed linework, or a cluster of at least the required number of corners;
+        /// a lone one- or two-point "cluster" is left to normal point matching, since a vault shot
+        /// as a single centre point is just a point. Members on the ignore list are never consumed;
+        /// a member that failed to read forces the structure to review rather than a match.
+        /// </summary>
+        private List<FeatureResult> FootprintPrePass(CompareDataset survey, MatchContext ctx, HashSet<string> consumed)
+        {
+            var results = new List<FeatureResult>();
+            var fp = _profile.Footprint;
+            if (fp == null || fp.Categories == null || fp.Categories.Count == 0) return results;
+
+            var byHandle = new Dictionary<string, CompareFeature>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in survey.Features)
+                if (!string.IsNullOrEmpty(f.Handle) && !byHandle.ContainsKey(f.Handle)) byHandle[f.Handle] = f;
+
+            var minCorners = Math.Max(3, fp.MinCorners);
+            foreach (var g in FootprintGrouping.Build(survey.Features, _profile))
+            {
+                // A footprint, not a stray point: closed linework, or enough corner points.
+                var isFootprint = g.Source == FootprintSource.Linework || g.MemberHandles.Count >= minCorners;
+                if (!isFootprint) continue;
+
+                var members = new List<CompareFeature>();
+                var hadReadProblem = false;
+                foreach (var h in g.MemberHandles)
+                {
+                    CompareFeature f;
+                    if (!byHandle.TryGetValue(h, out f) || f == null) continue;
+                    if (_profile.IsIgnored(f)) continue;                 // leave ignored entities to the normal (reporting) path
+                    if (!string.IsNullOrEmpty(f.ReadProblem)) hadReadProblem = true;
+                    members.Add(f);
+                }
+                if (members.Count == 0) continue;
+
+                CompareFeature primary;
+                if (!byHandle.TryGetValue(g.PrimaryHandle ?? string.Empty, out primary) || primary == null || _profile.IsIgnored(primary))
+                    primary = members[0];
+
+                foreach (var m in members) consumed.Add(m.Handle);
+
+                var r = FootprintMatcher.Match(g, primary, members, hadReadProblem, ctx);
+                results.Add(r);
+
+                // Any annotation owned by any member resolves to the structure's one result.
+                foreach (var m in members)
+                    if (!string.IsNullOrEmpty(m.Id)) ctx.ResultByFeatureId[m.Id] = r;
+            }
+            return results;
         }
 
         private FeatureResult Evaluate(CompareFeature f, MatchContext ctx, Func<FeatureResult> matcher)

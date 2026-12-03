@@ -146,6 +146,24 @@ namespace FieldCodes.Cad.Compare
             foreach (var change in wanted.Values)
             {
                 if (record.Find(change.Handle) != null) continue;
+
+                // A footprint structure: every member moves to nonplot together, all or none.
+                if (change.GroupMemberHandles != null && change.GroupMemberHandles.Count > 0)
+                {
+                    AppliedChange group;
+                    var groupProblem = SuppressGroup(db, tr, change, profile, ed, ref nonplotPointStyle, out group);
+                    if (groupProblem != null)
+                    {
+                        skipped++;
+                        problems[change.Handle] = groupProblem;
+                        if (ed != null) ed.WriteMessage("\n  {0}: structure NOT changed - {1}", change.Handle, groupProblem);
+                        continue;
+                    }
+                    record.Changes.Add(group);
+                    applied++;
+                    continue;
+                }
+
                 var entity = Resolve(db, tr, change.Handle, OpenMode.ForWrite);
                 if (entity == null)
                 {
@@ -196,7 +214,7 @@ namespace FieldCodes.Cad.Compare
                         }
                     }
 
-                    if (problem == null) problem = MakeNonplot(entity, change, done, db, tr, profile, ref nonplotPointStyle);
+                    if (problem == null) problem = MakeNonplot(entity, change.ToLayer, done, db, tr, profile, ref nonplotPointStyle);
 
                     if (problem == null)
                     {
@@ -226,10 +244,10 @@ namespace FieldCodes.Cad.Compare
 
         /// <summary>Moves the object to its nonplot layer and does whatever else its kind
         /// needs so that it really stops plotting. Returns a problem, or null.</summary>
-        private static string MakeNonplot(AcEntity entity, PlannedChange change, AppliedChange done, Database db, Transaction tr,
+        private static string MakeNonplot(AcEntity entity, string toLayer, AppliedChange done, Database db, Transaction tr,
                                           CompareProfile profile, ref ObjectId nonplotPointStyle)
         {
-            entity.Layer = change.ToLayer;
+            entity.Layer = toLayer;
 
             var cogo = entity as CogoPoint;
             if (cogo != null)
@@ -242,7 +260,7 @@ namespace FieldCodes.Cad.Compare
                     return "point group '" + effective.GroupName + "' overrides the point style, so the marker would still plot; remove the override, or exclude the point";
 
                 cogo.IsLabelVisible = false;
-                var markerLayer = string.IsNullOrEmpty(effective.MarkerLayer) || effective.MarkerLayer == "0" ? change.ToLayer : effective.MarkerLayer;
+                var markerLayer = string.IsNullOrEmpty(effective.MarkerLayer) || effective.MarkerLayer == "0" ? toLayer : effective.MarkerLayer;
                 if (effective.MarkerVisible && PlotVisibility.LayerPlots(db, tr, markerLayer))
                 {
                     if (!profile.NonplotLayers.RestyleFixedMarkerPoints)
@@ -266,7 +284,7 @@ namespace FieldCodes.Cad.Compare
                     var att = tr.GetObject(attId, OpenMode.ForWrite) as AttributeReference;
                     if (att == null) continue;
                     done.AttributeLayers[att.Handle.ToString()] = att.Layer;
-                    att.Layer = change.ToLayer;
+                    att.Layer = toLayer;
                 }
                 var definition = tr.GetObject(br.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
                 if (definition == null) return "the block definition could not be opened";
@@ -301,6 +319,120 @@ namespace FieldCodes.Cad.Compare
         private static string SafePlotStyle(AcEntity entity)
         {
             try { return entity.PlotStyleName; } catch (Autodesk.AutoCAD.Runtime.Exception) { return string.Empty; }
+        }
+
+        // =============================================================== footprint group
+
+        /// <summary>
+        /// Suppresses a corner-surveyed structure as one unit: every member (corner points,
+        /// footprint linework, any point block) moves to its own nonplot layer, is verified not
+        /// to plot, and is recorded for exact restore. All or nothing -- if any member cannot be
+        /// suppressed or verified, every member already changed in this structure is put back and
+        /// the whole structure is left untouched, so a structure is never half-suppressed. The
+        /// members, each with its own original state, hang off <paramref name="group"/>.Members;
+        /// the container itself points at no entity.
+        /// </summary>
+        private static string SuppressGroup(Database db, Transaction tr, PlannedChange change, CompareProfile profile,
+                                            Editor ed, ref ObjectId nonplotPointStyle, out AppliedChange group)
+        {
+            group = new AppliedChange
+            {
+                Handle = change.Handle,
+                Kind = change.Kind,
+                Category = change.Category,
+                EntityType = "FOOTPRINT-GROUP",
+                NonplotLayer = change.ToLayer,
+                Action = change.Action,
+                IntervalsKey = change.IntervalsKey,
+                Method = "Group",
+                Members = new List<AppliedChange>(),
+                Verified = true
+            };
+            var category = profile.Category(change.Category);
+            var handles = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var h in change.GroupMemberHandles)
+                if (!string.IsNullOrEmpty(h) && seen.Add(h)) handles.Add(h);
+
+            foreach (var handle in handles)
+            {
+                var entity = Resolve(db, tr, handle, OpenMode.ForWrite);
+                if (entity == null)
+                {
+                    RollbackMembers(db, tr, group);
+                    return "a member object (" + handle + ") is no longer in the drawing; the structure was left untouched";
+                }
+                var toLayer = GroupMemberNonplotLayer(db, tr, entity, category, profile);
+                var m = new AppliedChange
+                {
+                    Handle = handle,
+                    Kind = KindOf(entity),
+                    Category = change.Category,
+                    EntityType = entity.GetType().Name.ToUpperInvariant(),
+                    OriginalLayer = entity.Layer,
+                    OriginalColor = entity.Color.ToString(),
+                    OriginalLinetype = entity.Linetype,
+                    OriginalLineweight = entity.LineWeight.ToString(),
+                    OriginalPlotStyle = SafePlotStyle(entity),
+                    OriginalTransparency = entity.Transparency.ToString(),
+                    OriginalVisible = entity.Visible,
+                    NonplotLayer = toLayer,
+                    Action = PlannedAction.Nonplot,
+                    Method = "Layer"
+                };
+
+                string problem = null;
+                try
+                {
+                    problem = MakeNonplot(entity, toLayer, m, db, tr, profile, ref nonplotPointStyle);
+                    if (problem == null)
+                    {
+                        var verdict = PlotVisibility.Of(entity, db, tr);
+                        if (verdict.Plots == true) problem = "member " + handle + " would still plot: " + verdict.Note;
+                        else if (verdict.Plots == null) problem = "member " + handle + " plot state could not be determined: " + verdict.Note;
+                        else m.Verified = true;
+                    }
+                }
+                catch (Autodesk.AutoCAD.Runtime.Exception ex) { problem = "AutoCAD refused member " + handle + ": " + ex.Message; }
+                catch (InvalidOperationException ex) { problem = ex.Message; }
+
+                if (problem != null)
+                {
+                    RestoreOne(db, tr, m, null);        // undo this member's partial change
+                    RollbackMembers(db, tr, group);     // undo members already suppressed in this structure
+                    return problem;
+                }
+                group.Members.Add(m);
+            }
+            if (group.Members.Count == 0) return "the structure had no resolvable members";
+            return null;
+        }
+
+        private static void RollbackMembers(Database db, Transaction tr, AppliedChange group)
+        {
+            if (group.Members == null) return;
+            foreach (var m in group.Members) RestoreOne(db, tr, m, null);
+            group.Members.Clear();
+        }
+
+        /// <summary>A member's nonplot layer, by its kind and the structure's category, from the
+        /// member's own current layer (so each member keeps its own layer structure in suffix mode).</summary>
+        private static string GroupMemberNonplotLayer(Database db, Transaction tr, AcEntity entity, CategoryRule category, CompareProfile profile)
+        {
+            var utility = category != null && category.IsUtility;
+            string fixedName;
+            if (entity is BlockReference) fixedName = utility ? profile.NonplotLayers.Utility : profile.NonplotLayers.Block;
+            else if (entity is Curve) fixedName = utility ? profile.NonplotLayers.Utility : profile.NonplotLayers.Line;
+            else fixedName = utility ? profile.NonplotLayers.Utility : profile.NonplotLayers.Point;
+            var name = profile.NonplotLayers.For(entity.Layer, fixedName);
+            EnsureNonplotLayer(db, tr, profile, name, entity.Layer, null);
+            return name;
+        }
+
+        private static FeatureKind KindOf(AcEntity e)
+        {
+            if (e is Curve && !(e is CogoPoint)) return FeatureKind.Line;
+            return FeatureKind.Point;
         }
 
         // ================================================================== split
@@ -517,6 +649,21 @@ namespace FieldCodes.Cad.Compare
 
         private static bool RestoreOne(Database db, Transaction tr, AppliedChange change, Editor ed)
         {
+            // A footprint structure: put every member back exactly. The container points at no
+            // entity of its own, so restoring the members is the whole job.
+            if (change.Members != null)
+            {
+                var anyMember = false;
+                foreach (var m in change.Members)
+                    if (RestoreOne(db, tr, m, ed)) anyMember = true;
+                foreach (var h in change.SplitHandles)
+                {
+                    var copy = Resolve(db, tr, h, OpenMode.ForWrite);
+                    if (copy != null) copy.Erase();
+                }
+                return anyMember;
+            }
+
             var ok = false;
             var entity = Resolve(db, tr, change.Handle, OpenMode.ForWrite);
             if (entity != null)
@@ -610,7 +757,12 @@ namespace FieldCodes.Cad.Compare
             var nonplotNames = new List<string>();
             if (!profile.NonplotLayers.UseSuffix) nonplotNames.AddRange(profile.NonplotLayers.All);
             if (plan != null) nonplotNames.AddRange(plan.Changes.Select(c => c.ToLayer));
-            if (applied != null) nonplotNames.AddRange(applied.Changes.Select(c => c.NonplotLayer));
+            if (applied != null)
+            {
+                nonplotNames.AddRange(applied.Changes.Select(c => c.NonplotLayer));
+                foreach (var c in applied.Changes)
+                    if (c.Members != null) nonplotNames.AddRange(c.Members.Select(m => m.NonplotLayer));
+            }
             foreach (var name in nonplotNames.Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase)) input.Layers[name] = layerState(name);
 
             Func<string, EntityState> stateOf = handle =>
@@ -624,6 +776,14 @@ namespace FieldCodes.Cad.Compare
 
             if (result != null)
                 foreach (var r in result.Results) input.Entities[r.Handle] = stateOf(r.Handle);
+
+            // Every member of a suppressed footprint structure is checked too: a structure is only
+            // clean if ALL its entities really stopped plotting, not just the representative.
+            if (applied != null)
+                foreach (var change in applied.Changes)
+                    if (change.Members != null)
+                        foreach (var m in change.Members)
+                            if (!input.Entities.ContainsKey(m.Handle)) input.Entities[m.Handle] = stateOf(m.Handle);
 
             var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (applied != null)

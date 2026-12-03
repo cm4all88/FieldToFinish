@@ -106,6 +106,17 @@ namespace FieldCodes.Compare
         /// <summary>Annotation: the feature it belongs to.</summary>
         public string AssociatedFeatureId { get; set; }
 
+        /// <summary>True when this result stands for a corner-surveyed structure compared as a
+        /// single footprint (a vault and its corner points and/or closed footprint linework). One
+        /// such result represents the whole structure, so a review decision is made once and
+        /// <see cref="GroupMemberHandles"/> move together.</summary>
+        public bool IsFootprintGroup { get; set; }
+
+        /// <summary>Every survey entity of a footprint structure, by handle, INCLUDING the primary
+        /// (<see cref="Handle"/>). They are suppressed and restored as one unit, so no member is
+        /// ever individually matched or left half-suppressed. Empty for ordinary features.</summary>
+        public List<string> GroupMemberHandles { get; set; }
+
         public ReviewDecision Decision { get; set; }
         public string DecisionNote { get; set; }
 
@@ -127,6 +138,7 @@ namespace FieldCodes.Compare
             MatchedIds = new List<string>();
             MatchedHandles = new List<string>();
             Intervals = new List<CoverageInterval>();
+            GroupMemberHandles = new List<string>();
         }
 
         public void Note(string text)
@@ -374,7 +386,12 @@ namespace FieldCodes.Compare
         public List<CoverageInterval> KeepIntervals { get; set; }
         public bool AutoDecided { get; set; }
 
-        public PlannedChange() { KeepIntervals = new List<CoverageInterval>(); }
+        /// <summary>For a footprint-group change: every survey entity of the structure (by handle,
+        /// including <see cref="Handle"/>) that moves to nonplot together. Empty for ordinary
+        /// changes, which touch the one object named by <see cref="Handle"/>.</summary>
+        public List<string> GroupMemberHandles { get; set; }
+
+        public PlannedChange() { KeepIntervals = new List<CoverageInterval>(); GroupMemberHandles = new List<string>(); }
 
         /// <summary>A stable text form of the kept stations, compared against what was applied.</summary>
         [JsonIgnore]
@@ -511,6 +528,10 @@ namespace FieldCodes.Compare
                     Action = action,
                     AutoDecided = auto
                 };
+                // A footprint structure carries every member with it: all move to nonplot
+                // together when it is suppressed, so the structure is never half-suppressed.
+                if (r.IsFootprintGroup && r.GroupMemberHandles != null && r.GroupMemberHandles.Count > 0)
+                    change.GroupMemberHandles = new List<string>(r.GroupMemberHandles);
                 if (action == PlannedAction.SplitNonplot)
                     change.KeepIntervals = r.Decision == ReviewDecision.AcceptMatch || r.Decision == ReviewDecision.MakeNonplot
                         ? OutsideKeep(r, profile)
@@ -593,6 +614,13 @@ namespace FieldCodes.Compare
         public string OriginalTransparency { get; set; }
         public string NonplotLayer { get; set; }
         public PlannedAction Action { get; set; }
+        /// <summary>For a footprint-group suppression: the per-entity record of every member of
+        /// the structure (each with its own original layer, colour, block/point state), so every
+        /// one is restored exactly. Null for an ordinary single-object change, which records its
+        /// own original state in the fields above. The container's own entity fields are not used
+        /// when this is set: the primary member appears here like every other member.</summary>
+        public List<AppliedChange> Members { get; set; }
+
         /// <summary>Entities created to keep the uncovered portions plotting.</summary>
         public List<string> SplitHandles { get; set; }
         /// <summary>The kept stations the split was made from, so a changed plan is detected.</summary>
@@ -634,6 +662,20 @@ namespace FieldCodes.Compare
         public AppliedChange Find(string handle)
         {
             return Changes.FirstOrDefault(c => string.Equals(c.Handle, handle, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Find a change by handle at the top level OR among footprint-group members, so a
+        /// member suppressed as part of a structure is still recognised as the comparison's work.</summary>
+        public AppliedChange FindAnywhere(string handle)
+        {
+            foreach (var c in Changes)
+            {
+                if (string.Equals(c.Handle, handle, StringComparison.OrdinalIgnoreCase)) return c;
+                if (c.Members != null)
+                    foreach (var m in c.Members)
+                        if (string.Equals(m.Handle, handle, StringComparison.OrdinalIgnoreCase)) return m;
+            }
+            return null;
         }
 
         public string ToJson() { return JsonConvert.SerializeObject(this, Formatting.None, CompareJson.Settings); }

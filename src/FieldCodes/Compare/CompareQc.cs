@@ -117,7 +117,15 @@ namespace FieldCodes.Compare
             // 3. Nonplot layer settings.
             var badLayers = new List<string>();
             var usedNonplot = result.Results.Where(r => r.Action != PlannedAction.None && !string.IsNullOrEmpty(r.NonplotLayer)).Select(r => r.NonplotLayer).ToList();
-            if (input.Applied != null) usedNonplot.AddRange(input.Applied.Changes.Where(c => !string.IsNullOrEmpty(c.NonplotLayer)).Select(c => c.NonplotLayer));
+            if (input.Applied != null)
+            {
+                usedNonplot.AddRange(input.Applied.Changes.Where(c => !string.IsNullOrEmpty(c.NonplotLayer)).Select(c => c.NonplotLayer));
+                // Footprint-structure members carry their own nonplot layers (one per member's
+                // source layer in suffix mode); check those for plottability too.
+                foreach (var c in input.Applied.Changes)
+                    if (c.Members != null)
+                        usedNonplot.AddRange(c.Members.Where(m => !string.IsNullOrEmpty(m.NonplotLayer)).Select(m => m.NonplotLayer));
+            }
             usedNonplot = usedNonplot.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             // Suffix mode has no fixed set: the layers the plan and the record use are checked.
             var layersToCheck = profile.NonplotLayers.UseSuffix ? usedNonplot.ToList() : profile.NonplotLayers.All.Concat(usedNonplot).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -169,6 +177,17 @@ namespace FieldCodes.Compare
                             var copyPlots = Plots(copy, input, profile);
                             if (copyPlots == false) notPlotting.Add(h + " (split copy of " + r.Handle + ": " + (copy.PlotNote ?? "will not plot") + ")");
                             else if (copyPlots == null) unverified.Add(h + " (split copy of " + r.Handle + ")");
+                        }
+                    // A footprint structure suppresses several entities as one: every member, not
+                    // just the representative, must be verified not to plot before delivery.
+                    if (applied.Members != null)
+                        foreach (var m in applied.Members)
+                        {
+                            EntityState member;
+                            if (!input.Entities.TryGetValue(m.Handle, out member) || !member.Exists) continue;
+                            var memberPlots = Plots(member, input, profile);
+                            if (memberPlots == true) stillPlotting.Add(m.Handle + " (structure member of " + r.Handle + ": " + (member.PlotNote ?? "still plots") + ")");
+                            else if (memberPlots == null) unverified.Add(m.Handle + " (structure member of " + r.Handle + ")");
                         }
                 }
             }
