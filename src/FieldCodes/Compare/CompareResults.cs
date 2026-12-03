@@ -106,6 +106,12 @@ namespace FieldCodes.Compare
         /// <summary>Annotation: the feature it belongs to.</summary>
         public string AssociatedFeatureId { get; set; }
 
+        /// <summary>True when the feature was left plotting as out-of-comparison-scope supporting
+        /// data: unmapped and with no coincident consultant counterpart. Preserved, never suppressed,
+        /// and kept OUT of the review queue. Its status is Excluded (quiet) but it is counted as a
+        /// Supporting entity, not as an excluded-by-config one.</summary>
+        public bool OutOfScope { get; set; }
+
         /// <summary>True when this result stands for a corner-surveyed structure compared as a
         /// single footprint (a vault and its corner points and/or closed footprint linework). One
         /// such result represents the whole structure, so a review decision is made once and
@@ -190,7 +196,38 @@ namespace FieldCodes.Compare
         public int Excluded { get; set; }
         public int Decided { get; set; }
 
+        /// <summary>Every drawing entity read on the survey side, including each member of a grouped
+        /// structure (a vault's corners count individually here).</summary>
+        public int OriginalEntities { get; set; }
+        /// <summary>Distinct physical features assessed (a grouped structure counts once), i.e.
+        /// non-annotation results. OriginalEntities = PhysicalFeatures + GroupedMembersFolded
+        /// (+ annotation).</summary>
+        public int PhysicalFeatures { get; set; }
+        /// <summary>Entities folded into grouped structures (sum over groups of members - 1), so
+        /// every original entity is still accounted for against the fewer physical features.</summary>
+        public int GroupedMembersFolded { get; set; }
+        /// <summary>Annotation results (labels/text), which are not physical features. Accounting:
+        /// OriginalEntities = PhysicalFeatures + GroupedMembersFolded + Annotation.</summary>
+        public int Annotation { get; set; }
+        /// <summary>Our features kept plotting because the consultant has no equivalent: unique
+        /// survey information retained (a subset of Missing, non-annotation).</summary>
+        public int UniqueRetained { get; set; }
+        /// <summary>Supporting/contextual entities left plotting out of comparison scope (unmapped,
+        /// no coincident consultant counterpart): preserved and NOT placed in the review queue.</summary>
+        public int Supporting { get; set; }
+        /// <summary>Linear feet whose coverage was assessed (covered + uncovered, within bounds).</summary>
+        public double FootageEvaluated { get; set; }
+        /// <summary>Linear feet moved to nonplot (the covered portion of matched / split lines).</summary>
+        public double FootageSuppressed { get; set; }
+        /// <summary>Linear feet kept plotting (evaluated minus suppressed).</summary>
+        public double FootageRetained { get; set; }
+
         [JsonIgnore] public int Unresolved { get { return Discrepancies + NeedsReview + NotEvaluated; } }
+        /// <summary>Actionable review items: uncertain matches and value/type discrepancies.</summary>
+        [JsonIgnore] public int Uncertain { get { return NeedsReview + Discrepancies; } }
+        /// <summary>Excluded by ignore list, outside the boundary, or reviewer choice -- NOT the
+        /// supporting out-of-scope entities, which are counted separately.</summary>
+        [JsonIgnore] public int ExcludedEntities { get { return Excluded - Supporting; } }
 
         public override string ToString()
         {
@@ -217,6 +254,9 @@ namespace FieldCodes.Compare
         public Dictionary<string, int> UnknownSurveyLayers { get; set; }
         public Dictionary<string, int> UnknownConsultantLayers { get; set; }
         public int ConsultantFeatures { get; set; }
+        /// <summary>Every survey entity read (points, linework, annotation), including each member
+        /// of a grouped structure. Set by the engine so the summary can account for every entity.</summary>
+        public int OriginalEntities { get; set; }
         public List<string> FilesRead { get; set; }
         public double ElapsedSeconds { get; set; }
         /// <summary>Geometry of every consultant feature that some result matched.</summary>
@@ -240,24 +280,40 @@ namespace FieldCodes.Compare
             return Results.FirstOrDefault(r => string.Equals(r.Handle, handle, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>Counts by the EFFECTIVE status (decisions applied, plan built).</summary>
+        /// <summary>Counts by the EFFECTIVE status (decisions applied, plan built), plus the
+        /// entity accounting and linear-footage totals the final summary reports. Every original
+        /// entity is accounted for: OriginalEntities = Results + GroupedMembersFolded.</summary>
         public ComparisonSummary Summary()
         {
+            var upf = UnitsPerFoot <= 0 ? 1.0 : UnitsPerFoot;
             var s = new ComparisonSummary { Total = Results.Count };
             foreach (var r in Results)
             {
                 switch (r.EffectiveStatus)
                 {
                     case MatchStatus.Matched: s.Matched++; break;
-                    case MatchStatus.Missing: s.Missing++; break;
+                    case MatchStatus.Missing: s.Missing++; if (r.Kind != FeatureKind.Annotation) s.UniqueRetained++; break;
                     case MatchStatus.Partial: s.Partial++; break;
                     case MatchStatus.Discrepancy: s.Discrepancies++; break;
                     case MatchStatus.NeedsReview: s.NeedsReview++; break;
                     case MatchStatus.NotEvaluated: s.NotEvaluated++; break;
-                    case MatchStatus.Excluded: s.Excluded++; break;
+                    case MatchStatus.Excluded: s.Excluded++; if (r.OutOfScope) s.Supporting++; break;
                 }
                 if (r.Decision != ReviewDecision.None) s.Decided++;
+                if (r.Kind == FeatureKind.Annotation) s.Annotation++; else s.PhysicalFeatures++;
+                if (r.IsFootprintGroup && r.GroupMemberHandles != null && r.GroupMemberHandles.Count > 1)
+                    s.GroupedMembersFolded += r.GroupMemberHandles.Count - 1;
+
+                if (r.Kind == FeatureKind.Line)
+                {
+                    var inBounds = r.CoveredLength + r.UncoveredLength;
+                    s.FootageEvaluated += inBounds / upf;
+                    if (r.Action == PlannedAction.Nonplot || r.Action == PlannedAction.SplitNonplot)
+                        s.FootageSuppressed += r.CoveredLength / upf;
+                }
             }
+            s.OriginalEntities = OriginalEntities > 0 ? OriginalEntities : Results.Count + s.GroupedMembersFolded;
+            s.FootageRetained = s.FootageEvaluated - s.FootageSuppressed;
             return s;
         }
 

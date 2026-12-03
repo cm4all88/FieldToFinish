@@ -294,6 +294,7 @@ namespace FieldCodes.Compare
             }
 
             r.Status = MatchStatus.Excluded;
+            r.OutOfScope = true;
             r.Confidence = 1.0;
             r.Note("layer not mapped and no consultant linework coincides; left plotting");
             return r;

@@ -49,6 +49,25 @@ public sealed class PlanDecisionsReportQcTests
         Assert.Equal(1, summary.Discrepancies);
         Assert.Equal(0, summary.NotEvaluated);   // an unmapped layer is no longer "not evaluated"
         Assert.Equal(1, summary.Excluded);       // the unmapped line, left plotting, out of scope
+        Assert.Equal(1, summary.Supporting);     // and it counts as supporting, not excluded-by-config
+        Assert.Equal(0, summary.ExcludedEntities);
+    }
+
+    [Fact]
+    public void TheFinalSummaryReportsFootageEvaluatedSuppressedAndRetained()
+    {
+        var s = CF.Survey();
+        s.Add(CF.Line("FULL", "V-SURF-CURB-E", 0, 0, 100, 0));     // fully covered -> suppressed
+        s.Add(CF.Line("PART", "V-SURF-ASPH-E", 0, 10, 300, 10));  // partly covered -> split
+        var c = CF.Consultant();
+        c.Add(CF.Line("C1", "E-CURB", 0, 0, 100, 0));
+        c.Add(CF.Line("C2", "E-EOP", 0, 10, 180, 10));
+        var sum = CF.Run(s, c).Summary();
+        Assert.InRange(sum.FootageEvaluated, 380, 420);           // ~100 + ~300
+        Assert.True(sum.FootageSuppressed > 100);                 // the full curb plus part of the asph
+        Assert.True(sum.FootageSuppressed < sum.FootageEvaluated);
+        Assert.True(sum.FootageRetained > 0);                     // the uncovered asph keeps plotting
+        Assert.Equal(sum.FootageEvaluated - sum.FootageSuppressed, sum.FootageRetained, 3);
     }
 
     [Fact]

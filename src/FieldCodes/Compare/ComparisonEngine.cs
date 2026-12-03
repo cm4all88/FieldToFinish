@@ -111,6 +111,7 @@ namespace FieldCodes.Compare
             result.FilesRead.AddRange(consultant.FilesRead);
             result.ConsultantIncomplete = consultant.Incomplete;
             result.ConsultantFeatures = consultant.Features.Count;
+            result.OriginalEntities = survey.Features.Count;
             if (result.UnknownConsultantLayers.Count > 0)
                 result.Issues.Add(new DatasetIssue
                 {

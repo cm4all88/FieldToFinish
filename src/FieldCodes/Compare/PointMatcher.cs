@@ -195,6 +195,7 @@ namespace FieldCodes.Compare
             if (nearby.Count == 0)
             {
                 r.Status = MatchStatus.Excluded;
+                r.OutOfScope = true;
                 r.Confidence = 1.0;
                 r.Note("layer not mapped and no consultant object coincides; left plotting");
                 return r;
@@ -216,6 +217,7 @@ namespace FieldCodes.Compare
             }
 
             r.Status = MatchStatus.Excluded;
+            r.OutOfScope = true;
             r.Confidence = 1.0;
             r.Note("layer not mapped; a consultant object is nearby but nothing links them; left plotting");
             return r;

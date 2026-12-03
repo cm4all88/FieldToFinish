@@ -118,6 +118,23 @@ namespace FieldCodes.Compare
             var summary = result.Summary();
             lines.Add(string.Format(CultureInfo.InvariantCulture, "FTFCOMPARE {0} vs {1} (profile {2}, {3:0.0} s)",
                 result.SurveyName, result.ConsultantName, result.ProfileName, result.ElapsedSeconds));
+
+            // The accounting the reviewer needs: every original entity placed, review items set
+            // apart from what was intentionally left plotting, and the linear footage reconciled.
+            lines.Add("  Entities and features");
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    total original entities      {0}", summary.OriginalEntities));
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    physical features evaluated  {0} ({1} grouped member(s) folded into structures; {2} annotation)", summary.PhysicalFeatures, summary.GroupedMembersFolded, summary.Annotation));
+            lines.Add("  Outcome (by physical feature)");
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    confirmed matches            {0}", summary.Matched));
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    confirmed partial matches    {0}", summary.Partial));
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    unique information retained  {0}", summary.UniqueRetained));
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    uncertain matches (review)   {0}", summary.Uncertain));
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    supporting entities          {0}", summary.Supporting));
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    excluded entities            {0}", summary.ExcludedEntities));
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    unreadable entities          {0}", summary.NotEvaluated));
+            lines.Add("  Linear footage");
+            lines.Add(string.Format(CultureInfo.InvariantCulture, "    evaluated  {0:0.0} ft   suppressed  {1:0.0} ft   retained  {2:0.0} ft",
+                summary.FootageEvaluated, summary.FootageSuppressed, summary.FootageRetained));
             lines.Add("  " + summary);
             lines.Add(string.Format(CultureInfo.InvariantCulture, "  consultant features read: {0}; review decisions in force: {1}", result.ConsultantFeatures, summary.Decided));
 
@@ -129,7 +146,7 @@ namespace FieldCodes.Compare
 
             if (result.UnknownSurveyLayers.Count > 0)
             {
-                lines.Add("  Survey layers the profile does not map (not evaluated, still plotting):");
+                lines.Add("  Survey layers the profile does not map (compared by geometry; left plotting where no consultant match was found):");
                 foreach (var kv in result.UnknownSurveyLayers.OrderByDescending(k => k.Value).Take(20))
                     lines.Add(string.Format(CultureInfo.InvariantCulture, "    {0,5}  {1}", kv.Value, kv.Key));
                 if (result.UnknownSurveyLayers.Count > 20) lines.Add("    ... more in the CSV");

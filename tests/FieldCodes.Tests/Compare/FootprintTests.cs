@@ -221,6 +221,26 @@ public sealed class FootprintTests
     }
 
     [Fact]
+    public void TheFinalSummaryAccountsForEveryOriginalEntityIncludingGroupedMembers()
+    {
+        var s = VaultCorners(("P1", 0, 0), ("P2", 4, 0), ("P3", 4, 2), ("P4", 0, 2));
+        s.Add(CF.Cogo("HH1", "HH 9", 200, 200, 0));            // classified, no consultant -> unique retained
+        s.Add(CF.Block("U1", "QQQ-TOPO", "WIDGET", 300, 300)); // unmapped, no counterpart -> supporting
+        var c = CF.Consultant();
+        c.Add(CF.Block("C1", "V-UTIL-VAULT-E", "VAULT", 2, 1)); // their single vault
+        var sum = CF.Run(s, c).Summary();
+
+        Assert.Equal(6, sum.OriginalEntities);                 // 4 corners + HH1 + U1
+        Assert.Equal(3, sum.PhysicalFeatures);                 // vault structure, HH1, U1
+        Assert.Equal(3, sum.GroupedMembersFolded);             // 4 corners folded into 1 structure
+        Assert.Equal(sum.OriginalEntities, sum.PhysicalFeatures + sum.GroupedMembersFolded + sum.Annotation);
+        Assert.Equal(1, sum.Matched);                          // the vault
+        Assert.Equal(1, sum.UniqueRetained);                   // HH1 kept plotting, unique
+        Assert.Equal(1, sum.Supporting);                       // U1 left plotting, out of scope
+        Assert.Equal(0, sum.ExcludedEntities);
+    }
+
+    [Fact]
     public void ALoneVaultCentrePointIsStillComparedAsAnOrdinaryPointNotAFootprint()
     {
         // A single vault shot (one centre point, not corners) must NOT be forced into a footprint
