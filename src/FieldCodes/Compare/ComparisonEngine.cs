@@ -314,13 +314,11 @@ namespace FieldCodes.Compare
                 r.Note(f.ReadProblem);
                 return r;
             }
-            if (f.Kind != FeatureKind.Annotation && f.Class.IsUnknown)
-            {
-                r = FeatureResult.From(f);
-                r.Status = MatchStatus.NotEvaluated;
-                r.Note(f.Class.Evidence);
-                return r;
-            }
+            // An unmapped layer no longer stops a feature from being compared. Geometry drives the
+            // comparison: the matcher looks for a spatially coincident consultant feature and uses
+            // whatever evidence both carry. An unknown feature is never auto-suppressed; at most it
+            // is raised for review, and when nothing coincides it is simply left plotting (not
+            // reported as missing or not-evaluated, so unrelated topography stays quiet).
             return matcher();
         }
 

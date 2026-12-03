@@ -39,13 +39,16 @@ public sealed class PlanDecisionsReportQcTests
         Assert.Equal(3, plan.Changes.Count);
         Assert.Equal(2, plan.NonplotCount);
         Assert.Equal(1, plan.SplitCount);
-        Assert.Equal(2, plan.AwaitingReview);    // the discrepancy and the unmapped line
+        Assert.Equal(1, plan.AwaitingReview);    // only the discrepancy; the unmapped line has no
+                                                 // coincident consultant feature, so it is left
+                                                 // plotting quietly rather than flagged
         var summary = result.Summary();
         Assert.Equal(2, summary.Matched);
         Assert.Equal(1, summary.Missing);
         Assert.Equal(1, summary.Partial);
         Assert.Equal(1, summary.Discrepancies);
-        Assert.Equal(1, summary.NotEvaluated);
+        Assert.Equal(0, summary.NotEvaluated);   // an unmapped layer is no longer "not evaluated"
+        Assert.Equal(1, summary.Excluded);       // the unmapped line, left plotting, out of scope
     }
 
     [Fact]

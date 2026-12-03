@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using FieldCodes.Compare;
 
 namespace FieldCodes.Tests;
@@ -174,5 +175,74 @@ public sealed class PointMatchingTests
         Assert.Equal("PMX-COMP-NP-BLOCK", CF.R(result, "BLK").NonplotLayer);
         Assert.Equal("PMX-COMP-NP-LINE", CF.R(result, "LINE").NonplotLayer);
         Assert.Equal("PMX-COMP-NP-TEXT", CF.R(result, "TXT").NonplotLayer);
+    }
+
+    // ------------------------------------ geometry-first: unmapped layers never block comparison
+
+    [Fact]
+    public void ARecognisableCodeMatchesEvenWhenTheLayerIsNotMapped()
+    {
+        // Layer is evidence, not a requirement: a water-valve shot on a junk layer still matches
+        // the consultant's water valve, because the code identifies the feature.
+        var s = CF.Survey(); s.Add(CF.Cogo("S1", "WV 5", 10, 10, 0, "ZZZ-NOT-A-REAL-LAYER"));
+        var c = CF.Consultant(); c.Add(CF.Block("C1", "E-WATER", "WATER-VALVE", 10.3, 10));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal("WATER-VALVE", r.Category);
+        Assert.Equal(MatchStatus.Matched, r.Status);
+        Assert.Equal(PlannedAction.Nonplot, r.Action);
+    }
+
+    [Fact]
+    public void AParametrixBlockMatchesAConsultantCogoPointForTheSameValve()
+    {
+        // Entity types need not agree: our block against their COGO point, both water valves.
+        var s = CF.Survey(); s.Add(CF.Block("S1", "V-WATR-VLV", "WATER-VALVE", 10, 10));
+        var c = CF.Consultant(); c.Add(CF.Cogo("C1", "WV 7", 10.2, 10, 0, "E-WATER"));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal("WATER-VALVE", r.Category);
+        Assert.Equal(MatchStatus.Matched, r.Status);
+    }
+
+    [Fact]
+    public void AnUnmappedFeatureWithNoConsultantCounterpartIsLeftPlottingQuietly()
+    {
+        // Unrelated topography on an unmapped layer: not reported as not-evaluated, not as missing,
+        // not as a review item -- simply left plotting.
+        var s = CF.Survey(); s.Add(CF.Block("S1", "QQQ-TOPO", "WIDGET", 10, 10));
+        var c = CF.Consultant(); c.Add(CF.Block("C1", "E-WATER", "WATER-VALVE", 500, 500));
+        var result = CF.Run(s, c);
+        var r = CF.R(result, "S1");
+        Assert.Equal(MatchStatus.Excluded, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
+        Assert.Equal(0, result.Summary().NotEvaluated);
+        Assert.Equal(0, result.Summary().Missing);
+    }
+
+    [Fact]
+    public void AnUnmappedFeatureCoincidentButUnrelatedIsLeftPlottingNotFlagged()
+    {
+        // Our unmapped object sits on a consultant object but shares no identifying text:
+        // probably unrelated, so it is left plotting, not raised for review.
+        var s = CF.Survey(); s.Add(CF.Block("S1", "QQQ-TOPO", "WIDGET", 10, 10, null,
+            new Dictionary<string, string> { { "ASSET", "X9Z" } }));
+        var c = CF.Consultant(); c.Add(CF.Block("C1", "E-WATER", "WATER-VALVE", 10.2, 10, null,
+            new Dictionary<string, string> { { "ASSET", "Y8Q" } }));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal(MatchStatus.Excluded, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
+    }
+
+    [Fact]
+    public void AnUnmappedFeatureCoincidentAndSharingIdentityIsRaisedForReviewNotSuppressed()
+    {
+        // Same location AND a shared identifier -> a genuine candidate: review, never auto-nonplot.
+        var s = CF.Survey(); s.Add(CF.Block("S1", "QQQ-TOPO", "WIDGET", 10, 10, null,
+            new Dictionary<string, string> { { "ASSET", "X9Z" } }));
+        var c = CF.Consultant(); c.Add(CF.Block("C1", "RRR-UNMAPPED", "GADGET", 10.2, 10, null,
+            new Dictionary<string, string> { { "ASSET", "X9Z" } }));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal(MatchStatus.NeedsReview, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
+        Assert.Contains("C1", r.MatchedIds);
     }
 }

@@ -282,4 +282,34 @@ public sealed class LinearMatchingTests
         Assert.Equal("CURB", r.Category);
         Assert.Equal(MatchStatus.Matched, r.Status);
     }
+
+    // ------------------------------------ geometry-first: unmapped linework never blocks comparison
+
+    [Fact]
+    public void UnmappedLineworkCoincidentWithConsultantLineworkIsRaisedForReviewNotSuppressed()
+    {
+        // An unmapped line that runs along consultant linework is a genuine candidate: review,
+        // never auto-split or auto-suppressed (we cannot be sure what an unmapped line is).
+        var s = CF.Survey(); s.Add(CF.Line("S1", "ZZZ-NOT-MAPPED", 0, 0, 100, 0));
+        var c = CF.Consultant(); c.Add(CF.Line("C1", "E-CURB", 0, 0, 100, 0));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal(MatchStatus.NeedsReview, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
+        Assert.Contains("C1", r.MatchedIds);
+    }
+
+    [Fact]
+    public void UnmappedLineworkWithNoConsultantCoincidenceIsLeftPlottingQuietly()
+    {
+        // Unrelated topography on an unmapped layer, nothing of the consultant's along it:
+        // left plotting, not reported as missing or not-evaluated.
+        var s = CF.Survey(); s.Add(CF.Line("S1", "ZZZ-NOT-MAPPED", 0, 500, 100, 500));
+        var c = CF.Consultant(); c.Add(CF.Line("C1", "E-CURB", 0, 0, 100, 0));
+        var result = CF.Run(s, c);
+        var r = CF.R(result, "S1");
+        Assert.Equal(MatchStatus.Excluded, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
+        Assert.Equal(0, result.Summary().NotEvaluated);
+        Assert.Equal(0, result.Summary().Missing);
+    }
 }

@@ -114,6 +114,11 @@ namespace FieldCodes.Compare
                 return r;
             }
 
+            // Geometry-first for unmapped linework: an unknown layer never stops comparison, but
+            // unknown linework is never auto-suppressed or split. It is raised for review when
+            // consultant linework runs along it, and left plotting quietly otherwise.
+            if (s.Class != null && s.Class.IsUnknown) return MatchUnknownLine(s, ctx);
+
             var candidates = ctx.ConsultantLines.QueryFeatures(s.Bounds.Expand(offTol * 4))
                 .Where(c => c.Vertices != null && c.Vertices.Count >= 2)
                 .ToList();
@@ -241,6 +246,56 @@ namespace FieldCodes.Compare
                     r.Note(string.Format(CultureInfo.InvariantCulture, "elevations differ by {0:0.00} ft on average along the matched length", meanDz));
                 }
             }
+            return r;
+        }
+
+        /// <summary>Unmapped linework: measured against ALL coincident consultant linework
+        /// (any category) by the same coverage sampling. When a real fraction runs along a
+        /// consultant line it is raised for review (never auto-split or suppressed); otherwise it
+        /// is left plotting quietly.</summary>
+        internal static FeatureResult MatchUnknownLine(CompareFeature s, MatchContext ctx)
+        {
+            var r = FeatureResult.From(s);
+            var profile = ctx.Profile;
+            var offTol = ctx.Feet(profile.LineOffsetTolerance(null));
+            var angTol = profile.AngleTolerance(null);
+
+            var candidates = ctx.ConsultantLines.QueryFeatures(s.Bounds.Expand(offTol * 4))
+                .Where(c => c.Vertices != null && c.Vertices.Count >= 2 && !profile.IsIgnored(c))
+                .ToList();
+            var sampler = new Sampler { Line = s, Ctx = ctx, OffTol = offTol, AngTol = angTol, Same = candidates, Unknown = new List<CompareFeature>() };
+            var step = Math.Min(ctx.Feet(profile.Tolerances.SampleStepFeet), Math.Max(ctx.Feet(0.25), s.Length / 8.0));
+            var samples = Geometry2.SampleStations(s.Stations, step).Select(sampler.At).ToList();
+
+            var inBounds = samples.Count(x => x.Kind != IntervalKind.OutsideLimits);
+            if (inBounds == 0)
+            {
+                r.Status = MatchStatus.Excluded;
+                r.Confidence = 1.0;
+                r.Note("entirely outside the comparison limits");
+                return r;
+            }
+            var coveredSamples = samples.Count(x => x.Kind == IntervalKind.Covered);
+            var fraction = (double)coveredSamples / inBounds;
+            if (fraction >= 0.5)
+            {
+                r.Status = MatchStatus.NeedsReview;
+                r.Confidence = 0.35;
+                foreach (var id in samples.Where(x => x.Kind == IntervalKind.Covered && x.CoveredBy != null).Select(x => x.CoveredBy).Distinct())
+                {
+                    r.MatchedIds.Add(id);
+                    CompareFeature cf;
+                    if (ctx.ConsultantById.TryGetValue(id, out cf)) r.MatchedHandles.Add(PointMatcher.HandleOf(cf));
+                }
+                r.Note(string.Format(CultureInfo.InvariantCulture,
+                    "our layer '{0}' is not mapped, but consultant linework runs along {1:0} % of it; confirm it is the same feature before suppressing",
+                    s.Layer ?? string.Empty, fraction * 100));
+                return r;
+            }
+
+            r.Status = MatchStatus.Excluded;
+            r.Confidence = 1.0;
+            r.Note("layer not mapped and no consultant linework coincides; left plotting");
             return r;
         }
 

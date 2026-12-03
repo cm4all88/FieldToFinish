@@ -190,6 +190,66 @@ namespace FieldCodes.Compare
             return end == 0 ? token : token.Substring(0, end);
         }
 
+        /// <summary>Generic words that carry no feature identity (status, source, bookkeeping).
+        /// They are dropped so two features are never called "the same" on them alone.</summary>
+        private static readonly HashSet<string> GenericTokens = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "E","EX","EXIST","EXISTING","PROP","PROPOSED","ABAN","ABANDONED","REM","REMOVE",
+            "PMX","SUE","T2","T2U","CONSULTANT","SURVEY","FIELD","TOPO","EXIST",
+            "V","C","L","P","PT","PNT","POINT","POINTS","NODE","NODES","LAYER","DWG","XREF",
+            "THE","AND","OF","NO","NUM","NUMBER","NAME","ID","TAG","HANDLE","DESC","CODE",
+            "NEW","OLD","TEMP","MISC","GENERAL","GEN","STD","TYP","DETAIL","REF"
+        };
+
+        /// <summary>
+        /// The identity-bearing words a feature carries, from EVERY source (description/code,
+        /// block name, attribute values, layer), normalised to upper case, split on non-alphanumerics,
+        /// with pure numbers and generic bookkeeping words removed. Used geometry-first: when two
+        /// spatially coincident features share a distinctive token they are plausibly the same
+        /// physical feature even if neither classifies and their layers differ. This never gates
+        /// eligibility and never, on its own, suppresses anything -- it only raises coincident
+        /// features for review.
+        /// </summary>
+        public static HashSet<string> IdentityTokens(CompareFeature f)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            if (f == null) return set;
+            void AddFrom(string s)
+            {
+                if (string.IsNullOrEmpty(s)) return;
+                foreach (var raw in Regex.Split(s.ToUpperInvariant(), "[^A-Z0-9]+"))
+                {
+                    if (raw.Length < 2) continue;
+                    if (GenericTokens.Contains(raw)) continue;
+                    var allDigits = true;
+                    foreach (var ch in raw) if (!char.IsDigit(ch)) { allDigits = false; break; }
+                    if (allDigits) continue;
+                    set.Add(raw);
+                    var stripped = StripDigits(raw);               // WV12 -> WV, SSMH3 -> SSMH
+                    if (!string.IsNullOrEmpty(stripped) && stripped.Length >= 2 && !GenericTokens.Contains(stripped)) set.Add(stripped);
+                }
+            }
+            AddFrom(f.Description);
+            AddFrom(f.BlockName);
+            AddFrom(f.Layer);
+            // Attribute VALUES carry identity (a structure id, a size, a label); the tag names
+            // ("ASSET", "RIM", "DESC") are generic bookkeeping and would create false matches.
+            if (f.Attributes != null)
+                foreach (var kv in f.Attributes) AddFrom(kv.Value);
+            return set;
+        }
+
+        /// <summary>True when two features share at least one distinctive identity token -- the
+        /// geometry-first signal that a coincident pair may be the same feature regardless of layer
+        /// or entity type (a "WATER VALVE" description beside a block named "WATER-VALVE").</summary>
+        public static bool ShareIdentity(CompareFeature a, CompareFeature b)
+        {
+            var ta = IdentityTokens(a);
+            if (ta.Count == 0) return false;
+            ta.IntersectWith(IdentityTokens(b));
+            return ta.Count > 0;
+        }
+
         private static string SearchText(CompareFeature f)
         {
             var sb = new StringBuilder();

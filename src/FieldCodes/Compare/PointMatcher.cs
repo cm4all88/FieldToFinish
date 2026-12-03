@@ -17,6 +17,11 @@ namespace FieldCodes.Compare
         {
             var r = FeatureResult.From(s);
             var profile = ctx.Profile;
+            // Geometry-first for an unmapped feature: an unknown layer never stops comparison, but
+            // an unknown feature is never auto-suppressed. It is matched by spatial coincidence and
+            // shared identifying evidence, raised for review when that evidence agrees, and left
+            // plotting quietly when nothing of the consultant's coincides.
+            if (s.Class != null && s.Class.IsUnknown) return MatchUnknownPoint(s, ctx);
             var category = profile.Category(s.Class.Category);
             // Face-to-center: some features are surveyed at the face (a pole, tree, hydrant) while
             // the consultant marks the centre, so the two sit about one radius apart. When the
@@ -161,6 +166,58 @@ namespace FieldCodes.Compare
             if (other.Count > 0)
                 r.Note(string.Format(CultureInfo.InvariantCulture, "a {0} is {1:0.00} ft away but belongs to a different system; not treated as the same object",
                     NameOf(ctx, other[0].Feature), other[0].Distance / ctx.UnitsPerFoot));
+            return r;
+        }
+
+        /// <summary>An unmapped point feature, compared geometry-first. Never auto-suppressed:
+        /// a coincident consultant object that shares identifying text is raised for review; a
+        /// coincident object with nothing in common, or no coincident object at all, leaves ours
+        /// plotting without noise (so unrelated topography and supporting shots stay quiet).</summary>
+        internal static FeatureResult MatchUnknownPoint(CompareFeature s, MatchContext ctx)
+        {
+            var r = FeatureResult.From(s);
+            var profile = ctx.Profile;
+            if (ctx.IsOutsideLimits(s.Position))
+            {
+                r.Status = MatchStatus.Excluded;
+                r.Confidence = 1.0;
+                r.Note("outside the comparison limits");
+                return r;
+            }
+            var tol = ctx.Feet(profile.PointTolerance(null));
+            var nearby = ctx.ConsultantPoints.QueryFeatures(Box2.Of(s.Position).Expand(tol))
+                .Where(c => !profile.IsIgnored(c))
+                .Select(c => new { Feature = c, Distance = c.Position.DistanceTo(s.Position) })
+                .Where(x => x.Distance <= tol)
+                .OrderBy(x => x.Distance)
+                .ToList();
+
+            if (nearby.Count == 0)
+            {
+                r.Status = MatchStatus.Excluded;
+                r.Confidence = 1.0;
+                r.Note("layer not mapped and no consultant object coincides; left plotting");
+                return r;
+            }
+
+            var shared = nearby.FirstOrDefault(x => FeatureClassifier.ShareIdentity(s, x.Feature));
+            if (shared != null)
+            {
+                r.Status = MatchStatus.NeedsReview;
+                r.Confidence = 0.35;
+                r.MatchedIds.Add(shared.Feature.Id);
+                r.MatchedHandles.Add(HandleOf(shared.Feature));
+                r.HorizontalOffset = shared.Distance;
+                var what = shared.Feature.Class != null && !shared.Feature.Class.IsUnknown ? NameOf(ctx, shared.Feature) : shared.Feature.Describe();
+                r.Note(string.Format(CultureInfo.InvariantCulture,
+                    "our layer '{0}' is not mapped, but a consultant {1} coincides {2:0.00} ft away and shares identifying text; confirm it is the same feature before suppressing",
+                    s.Layer ?? string.Empty, what, shared.Distance / ctx.UnitsPerFoot));
+                return r;
+            }
+
+            r.Status = MatchStatus.Excluded;
+            r.Confidence = 1.0;
+            r.Note("layer not mapped; a consultant object is nearby but nothing links them; left plotting");
             return r;
         }
 

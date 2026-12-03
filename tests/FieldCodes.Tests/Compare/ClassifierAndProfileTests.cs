@@ -76,7 +76,10 @@ public sealed class ClassifierAndProfileTests : IClassFixture<RulesFixture>
         var c = CF.Consultant(); c.Add(CF.Line("C1", "YY-UNKNOWN", 0, 0, 10, 0));
         var result = CF.Run(s, c);
         var r = CF.R(result, "S1");
-        Assert.Equal(MatchStatus.NotEvaluated, r.Status);
+        // An unmapped layer no longer stops comparison: the two lines coincide, so ours is raised
+        // for review (never auto-suppressed), while the unknown layers are still tallied and flagged.
+        Assert.Equal(MatchStatus.NeedsReview, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
         Assert.Contains(r.Notes, n => n.Contains("XX-UNKNOWN"));
         Assert.True(result.UnknownSurveyLayers.ContainsKey("XX-UNKNOWN"));
         Assert.True(result.UnknownConsultantLayers.ContainsKey("YY-UNKNOWN"));
