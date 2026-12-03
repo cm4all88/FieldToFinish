@@ -428,6 +428,42 @@ namespace FieldCodes.Compare
         }
     }
 
+    /// <summary>Corner-surveyed structures (vaults, cabinets, rectangular catch basins, handholes)
+    /// that a consultant may show as a single point or block. The engine groups our corner points
+    /// and closed footprint linework per structure, builds the footprint and its centroid, and
+    /// matches the consultant's point against it. Reusable for any such structure by naming its
+    /// category here; no engine change is needed to add one.</summary>
+    public sealed class FootprintRules
+    {
+        /// <summary>Category keys whose survey features are grouped into footprints.</summary>
+        [JsonProperty("categories")] public List<string> Categories { get; set; }
+        /// <summary>A consultant point within this distance of the footprint perimeter is a match.</summary>
+        [JsonProperty("perimeterToleranceFeet")] public double PerimeterToleranceFeet { get; set; }
+        /// <summary>...or within this distance of the footprint centroid.</summary>
+        [JsonProperty("centroidToleranceFeet")] public double CentroidToleranceFeet { get; set; }
+        /// <summary>Largest a single structure's footprint may span; corner points farther apart are
+        /// treated as different structures, and an over-merged cluster is flagged for review.</summary>
+        [JsonProperty("maxSizeFeet")] public double MaxSizeFeet { get; set; }
+        /// <summary>Fewer surveyed corners than this -> the footprint is incomplete (review).</summary>
+        [JsonProperty("minCorners")] public int MinCorners { get; set; }
+        /// <summary>More corners than this in one cluster -> ambiguous grouping (review).</summary>
+        [JsonProperty("maxCorners")] public int MaxCorners { get; set; }
+        /// <summary>A corner point within this distance of a footprint-polyline vertex is one of its
+        /// corners (so the point and the polyline move to nonplot together).</summary>
+        [JsonProperty("cornerSnapFeet")] public double CornerSnapFeet { get; set; }
+
+        public FootprintRules()
+        {
+            Categories = new List<string> { "VAULT", "CABINET", "CATCH-BASIN", "HANDHOLE", "JUNCTION-BOX" };
+            PerimeterToleranceFeet = 1.0;
+            CentroidToleranceFeet = 2.0;
+            MaxSizeFeet = 20.0;
+            MinCorners = 3;
+            MaxCorners = 8;
+            CornerSnapFeet = 0.1;
+        }
+    }
+
     public sealed class IgnoreRules
     {
         /// <summary>Survey layers left out of the comparison entirely (never touched).</summary>
@@ -465,6 +501,7 @@ namespace FieldCodes.Compare
         [JsonProperty("nonplotLayers")] public NonplotLayerNames NonplotLayers { get; set; }
         [JsonProperty("review")] public ReviewMarks Review { get; set; }
         [JsonProperty("trim")] public TrimRules Trim { get; set; }
+        [JsonProperty("footprint")] public FootprintRules Footprint { get; set; }
         [JsonProperty("annotation")] public AnnotationRules Annotation { get; set; }
         [JsonProperty("boundary")] public CompareBoundary Boundary { get; set; }
         [JsonProperty("units")] public UnitRules Units { get; set; }
@@ -489,6 +526,7 @@ namespace FieldCodes.Compare
             NonplotLayers = new NonplotLayerNames();
             Review = new ReviewMarks();
             Trim = new TrimRules();
+            Footprint = new FootprintRules();
             Annotation = new AnnotationRules();
             Boundary = new CompareBoundary();
             Units = new UnitRules();
@@ -569,6 +607,14 @@ namespace FieldCodes.Compare
             if (Review.DrawClouds && string.IsNullOrWhiteSpace(Review.Layer)) problems.Add("review.layer is needed while review.drawClouds is true.");
             if (Trim.SeamOffsetFeet > Trim.SeamSearchFeet) problems.Add("trim.seamOffsetFeet cannot exceed trim.seamSearchFeet (the search radius).");
             if (Trim.LimitsLayers.Count == 0) problems.Add("trim.limitsLayers needs at least one layer wildcard for the limits of survey.");
+            if (Footprint != null)
+            {
+                if (Footprint.MaxSizeFeet <= 0) problems.Add("footprint.maxSizeFeet must be positive.");
+                if (Footprint.MinCorners < 3) problems.Add("footprint.minCorners must be at least 3.");
+                if (Footprint.MaxCorners < Footprint.MinCorners) problems.Add("footprint.maxCorners cannot be less than footprint.minCorners.");
+                if (Footprint.PerimeterToleranceFeet < 0) problems.Add("footprint.perimeterToleranceFeet cannot be negative.");
+                if (Footprint.CentroidToleranceFeet <= 0) problems.Add("footprint.centroidToleranceFeet must be positive.");
+            }
             if (Units.ConsultantUnitsPerFoot.HasValue && Units.ConsultantUnitsPerFoot.Value <= 0)
                 problems.Add("units.consultantUnitsPerFoot must be positive.");
             if (Boundary.Points != null && Boundary.Points.Count > 0 && Boundary.Points.Count < 3)
@@ -619,6 +665,14 @@ namespace FieldCodes.Compare
             if (Units == null) Units = new UnitRules();
             if (Qc == null) Qc = new QcThresholds();
             if (Ignore == null) Ignore = new IgnoreRules();
+            if (Footprint == null) Footprint = new FootprintRules();
+            if (Footprint.Categories == null) Footprint.Categories = new FootprintRules().Categories;
+            if (Footprint.MaxSizeFeet <= 0) Footprint.MaxSizeFeet = 20.0;
+            if (Footprint.MinCorners < 3) Footprint.MinCorners = 3;
+            if (Footprint.MaxCorners < Footprint.MinCorners) Footprint.MaxCorners = 8;
+            if (Footprint.PerimeterToleranceFeet < 0) Footprint.PerimeterToleranceFeet = 1.0;
+            if (Footprint.CentroidToleranceFeet <= 0) Footprint.CentroidToleranceFeet = 2.0;
+            if (Footprint.CornerSnapFeet < 0) Footprint.CornerSnapFeet = 0.1;
             if (ExplodeBlocks == null) ExplodeBlocks = new List<string>();
             if (Version == null) Version = "1";
             if (Name == null) Name = DefaultName;

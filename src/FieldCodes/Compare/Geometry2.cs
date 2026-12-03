@@ -153,6 +153,89 @@ namespace FieldCodes.Compare
             return l;
         }
 
+        /// <summary>Area-weighted centroid of a closed ring, independent of its rotation (it uses
+        /// the real coordinates, never an axis-aligned box). Falls back to the vertex average for a
+        /// degenerate (zero-area) ring. The ring may omit or repeat the closing vertex.</summary>
+        public static CPoint PolygonCentroid(IList<CPoint> poly)
+        {
+            if (poly == null || poly.Count == 0) return new CPoint(0, 0);
+            if (poly.Count < 3) return VertexAverage(poly);
+            var n = poly.Count;
+            double cx = 0, cy = 0, twiceArea = 0;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                var cross = poly[j].X * poly[i].Y - poly[i].X * poly[j].Y;
+                twiceArea += cross;
+                cx += (poly[j].X + poly[i].X) * cross;
+                cy += (poly[j].Y + poly[i].Y) * cross;
+            }
+            if (Math.Abs(twiceArea) < 1e-9) return VertexAverage(poly);
+            var f = 1.0 / (3.0 * twiceArea);
+            return new CPoint(cx * f, cy * f);
+        }
+
+        private static CPoint VertexAverage(IList<CPoint> pts)
+        {
+            double sx = 0, sy = 0;
+            foreach (var p in pts) { sx += p.X; sy += p.Y; }
+            return new CPoint(sx / pts.Count, sy / pts.Count);
+        }
+
+        /// <summary>Shortest distance from a point to a closed ring's perimeter (the closing edge
+        /// included). Zero when the point lies on an edge.</summary>
+        public static double DistanceToPolygonPerimeter(CPoint p, IList<CPoint> poly)
+        {
+            if (poly == null || poly.Count == 0) return double.PositiveInfinity;
+            if (poly.Count == 1) return p.DistanceTo(poly[0]);
+            var n = poly.Count;
+            var best = double.PositiveInfinity;
+            double t;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                var d = DistanceToSegment(p, poly[j], poly[i], out t);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        /// <summary>Convex hull (counter-clockwise), by Andrew's monotone chain. Rotation-
+        /// independent: it gives the true footprint ring of a set of surveyed corners, never an
+        /// axis-aligned bounding box. Returns the distinct input points when there are fewer than
+        /// three of them.</summary>
+        public static List<CPoint> ConvexHull(IList<CPoint> pts)
+        {
+            var p = new List<CPoint>();
+            if (pts != null)
+                foreach (var q in pts)
+                {
+                    var dup = false;
+                    foreach (var e in p) if (Math.Abs(e.X - q.X) < 1e-7 && Math.Abs(e.Y - q.Y) < 1e-7) { dup = true; break; }
+                    if (!dup) p.Add(q);
+                }
+            if (p.Count < 3) return p;
+            p.Sort((a, b) => a.X != b.X ? a.X.CompareTo(b.X) : a.Y.CompareTo(b.Y));
+            var hull = new List<CPoint>();
+            foreach (var q in p)
+            {
+                while (hull.Count >= 2 && Cross(hull[hull.Count - 2], hull[hull.Count - 1], q) <= 0) hull.RemoveAt(hull.Count - 1);
+                hull.Add(q);
+            }
+            var lower = hull.Count + 1;
+            for (var i = p.Count - 2; i >= 0; i--)
+            {
+                var q = p[i];
+                while (hull.Count >= lower && Cross(hull[hull.Count - 2], hull[hull.Count - 1], q) <= 0) hull.RemoveAt(hull.Count - 1);
+                hull.Add(q);
+            }
+            hull.RemoveAt(hull.Count - 1);
+            return hull;
+        }
+
+        private static double Cross(CPoint o, CPoint a, CPoint b)
+        {
+            return (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+        }
+
         /// <summary>Chords an arc defined by three points: start, a point on the arc, end.
         /// Used by tests and by readers that only know a bulge-free arc.</summary>
         public static List<CPoint> ChordArc(CPoint center, double radius, double startAngle, double endAngle, bool counterClockwise, double chordTolerance)
