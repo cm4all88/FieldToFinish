@@ -243,6 +243,56 @@ namespace FieldCodes.Cad.Compare
             LoadProfile(db, tr);
         }
 
+        /// <summary>FTFRELOAD: re-read the active consultant profile and the settings from disk
+        /// without restarting Civil 3D. Preserves the active profile selection, the consultant
+        /// source, the comparison limits and the review decisions. An edited profile that no
+        /// longer validates is rejected and the last working one is kept. Any existing result is
+        /// cleared, so a new FTFCOMPARERUN is required before Apply.</summary>
+        public static void Reload(Database db, Transaction tr, Editor ed)
+        {
+            EnsureLoaded(db, tr);
+            var oldProfile = Profile;
+            var oldLevel = ProfileLevel;
+
+            // Settings (rules.json, tolerances, classification) re-read on next use.
+            FtfSession.InvalidateSettings();
+
+            // Reload the SAME active profile from disk, rejecting an invalid one.
+            try
+            {
+                Profile = null;
+                LoadProfile(db, tr);
+                if (Profile == null) throw new InvalidOperationException("the active profile could not be resolved");
+                var problems = new List<string>();
+                Profile.Validate(problems);
+                if (problems.Count > 0)
+                    throw new InvalidOperationException("the profile is invalid:\n  " + string.Join("\n  ", problems.ToArray()));
+            }
+            catch (System.Exception ex)
+            {
+                // Keep the last working configuration; nothing else is disturbed.
+                Profile = oldProfile;
+                ProfileLevel = oldLevel;
+                LastMessage = "FTFRELOAD rejected the change and kept the last working configuration: " + ex.Message;
+                ed.WriteMessage("\n{0}", LastMessage);
+                RefreshForm();
+                return;
+            }
+
+            // Config changed: existing results are now obsolete. Clear them so Apply is blocked
+            // until a fresh FTFCOMPARERUN. Decisions, consultant source and limits are untouched.
+            var hadResult = Result != null;
+            Result = null;
+            Plan = null;
+            LastQc = null;
+
+            LastMessage = "FTFRELOAD: reloaded profile '" + Profile.Name + "' [" + ProfileLevel + "] and settings." +
+                          (hadResult ? " Previous results cleared -- run FTFCOMPARERUN before Apply." : string.Empty);
+            ed.WriteMessage("\n{0}", LastMessage);
+            ed.WriteMessage("\n  Preserved: consultant source, comparison limits and your review decisions.");
+            RefreshForm();
+        }
+
         public static void SaveSource(Database db, Transaction tr)
         {
             DrawingStore.WriteCompareText(db, tr, SourceKey, Source.ToJson());

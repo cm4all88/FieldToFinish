@@ -212,6 +212,17 @@ namespace FieldCodes.Cad.Compare
             FtfSession.Run("FTFCOMPAREAUDIT", (db, tr, ed) => CompareSession.Audit(db, tr, ed));
         }
 
+        /// <summary>FTFRELOAD: re-read consultant profiles, layer mappings, tolerances and
+        /// classification rules from disk without restarting Civil 3D. Keeps the active profile,
+        /// consultant source, comparison limits and review decisions; clears any existing result
+        /// so a new FTFCOMPARERUN is required before Apply; and rejects an invalid profile,
+        /// keeping the last working configuration.</summary>
+        [CommandMethod("FTFRELOAD", CommandFlags.Modal)]
+        public void Reload()
+        {
+            FtfSession.Run("FTFRELOAD", (db, tr, ed) => CompareSession.Reload(db, tr, ed));
+        }
+
         /// <summary>Lists, chooses or saves the drawing's comparison profile.</summary>
         [CommandMethod("FTFCOMPAREPROFILE", CommandFlags.Modal)]
         public void ProfileCommand()
