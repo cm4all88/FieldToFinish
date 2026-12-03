@@ -72,10 +72,16 @@ your original and the consultant's file are never modified).
    and re-applies your decisions where the feature is unchanged — no duplicate
    geometry accumulates.
 
-This is exactly your workflow: SUE has it → ours goes nonplot; SUE lacks it → ours
-keeps plotting; SUE has only part → only the overlapping stations go nonplot;
-questionable → clouded on `PMX-COMP-REVIEW`, still plotting; overhead and
-unrelated features are untouched; everything restorable.
+This is exactly your workflow: the consultant has it → ours goes nonplot; the
+consultant lacks it → ours keeps plotting; the consultant has only part → only the
+overlapping stations go nonplot; questionable → clouded on `PMX-COMP-REVIEW`, still
+plotting; everything restorable. This applies to **every mapped feature class** —
+overhead power/comm, light poles, utility poles, structures, linework, blocks,
+points and annotations — not just underground utilities. The consultant's mapping
+takes precedence; Parametrix fills the gaps. What keeps plotting is only what the
+consultant lacks, what the profile doesn't map, or what's flagged questionable.
+Which classes are in scope is set entirely by the profile's categories — no engine
+change is needed to include or exclude a class.
 
 ---
 
@@ -93,10 +99,12 @@ production-trusted:
       portion stays on the original layer — no sliver, no gap.
 - [ ] **Questionable match:** gets a review cloud + note on `PMX-COMP-REVIEW` and
       keeps plotting (not silently suppressed).
-- [ ] **Overhead protected:** spot-check aerial power/comm — NOT suppressed.
-      Check the profile has no overhead conductor mapped into an underground
-      category.
-- [ ] **Unrelated survey info** (surface, topo, non-utility) untouched.
+- [ ] **All matched classes defer to the consultant:** overhead power/comm, light
+      and utility poles, structures and linework that the consultant also shows go
+      to `-NP` — not just underground utilities. Only what they lack keeps plotting.
+- [ ] **Unmapped layers are reported, not suppressed:** anything the profile
+      doesn't map is listed as "not evaluated" and keeps plotting (never silently
+      changed). Map those layers (next section) to bring them into scope.
 - [ ] **CAD linework, blocks, COGO points, measure-down / invert annotations**
       are classified, not dumped into "not evaluated" (if they are, their layer
       is unmapped — fix the profile).
@@ -108,6 +116,48 @@ production-trusted:
 If anything is wrong: `FTFCOMPARERESTORE`, save the `<name>.ftf-compare.csv` and
 the log, and send me the handle(s) and what you saw. Do not merge to `main` until
 these pass on real TDLE data.
+
+---
+
+## 5. Map any consultant, resolve "not evaluated", fix XREF warnings
+
+The engine works with any consultant drawing; the per-consultant **profile** does
+all the mapping, with no engine change. After `FTFCOMPARERUN`, read these from the
+command line (and `<name>.ftf-compare.csv`), then edit the profile:
+
+- **"Survey layers the profile does not map (not evaluated, still plotting)"** —
+  our layers no category claims. Add each to the matching category's `survey.layers`.
+- **"Consultant layers the profile does not map (not compared)"** — the
+  consultant's layers no category claims, so our features beside them go to review
+  instead of matching. Add each to the matching category's `consultant.layers`
+  (and `consultant.blocks` for symbols). This is the equivalent-layer step.
+- The point/line matchers also print per-feature hints like *"unmapped consultant
+  object … map its layer or block in the profile"* and *"unmapped consultant
+  linework runs along it (layer …)"* — they name the exact layer to add.
+
+Edit via `FTFCOMPAREPROFILE` → `SaveAs <consultant>` → `Edit`, add the layers under
+the right category's `consultant`/`survey` block, save, re-run. Repeat until the two
+"does not map" lists are empty. The profile is reusable for every site from that
+consultant.
+
+**Linework overlap:** once both sides' linework layers are mapped, partial runs show
+as `Partial` in the CSV with the uncovered stations listed; Apply keeps exactly the
+portion the consultant lacks.
+
+**Incomplete XREF warnings** (these block QC because nothing can be called "missing"
+from a half-loaded reference). The cause is named by code:
+- `XREF-UNLOADED` → reload it (`XREF` → Reload) before comparing.
+- `XREF-UNRESOLVED` → the file wasn't found; repath or relink it.
+- `XREF-HIDDEN` → the xref insert is invisible or its insert layer is frozen/off/
+  no-plot; thaw it, turn it on, set it to plot, make the insert visible.
+- `XREF-NESTING` → nested too deep; bind or flatten the nested reference.
+- `XREF-CLIPPED` (error form) → the clip boundary couldn't be read; remove/redo it.
+
+Simplest fix in most cases: skip the xref and use **File mode** —
+`FTFCOMPARESOURCE` → `File` → pick the consultant DWG directly. It reads the whole
+drawing and sidesteps xref visibility/clip issues. (If you must proceed with a known
+gap, the profile's `qc.blockOnIncompleteSources` / `qc.blockOnNotEvaluated` can be
+relaxed — but fixing the load is safer.)
 
 ---
 
