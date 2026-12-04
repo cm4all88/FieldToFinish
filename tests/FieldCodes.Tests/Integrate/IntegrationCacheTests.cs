@@ -93,8 +93,7 @@ public sealed class IntegrationCacheTests
         var back = IntegrationCacheEntry.FromJson(e.ToJson());
         Assert.Equal("s1", back.SourceId);
         Assert.Equal("NAVD88", back.VerticalDatum);
-        Assert.Equal(1, back.Dataset.Features.Count);
-        Assert.Equal("A1", back.Dataset.Features[0].Handle);
+        Assert.Equal("A1", Assert.Single(back.Dataset.Features).Handle);
         // and it bridges to an engine source cleanly
         var src = back.ToSource();
         Assert.Equal("s1", src.SourceId);
