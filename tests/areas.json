@@ -1557,11 +1557,19 @@
       "shared": false,
       "paths": [
         "src/FieldCodes/Integrate/**",
+        "src/FieldCodes.Cad/Integrate/**",
         "tests/FieldCodes.Tests/Integrate/**"
       ],
       "unitTests": [
         "FullyQualifiedName~FieldCodes.Tests.IntegrationTests.",
-        "FullyQualifiedName~FieldCodes.Tests.IntegrationCacheTests."
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationCacheTests.",
+        "FullyQualifiedName~FieldCodes.Tests.HarnessContractTests.",
+        "FullyQualifiedName~FieldCodes.Tests.EveryRuleIsOnAPageTests.",
+        "FullyQualifiedName~FieldCodes.Tests.GateSourceTests.",
+        "FullyQualifiedName~FieldCodes.Tests.LabelEverythingFixTests.",
+        "FullyQualifiedName~FieldCodes.Tests.PropertyReaderTests.",
+        "FullyQualifiedName~FieldCodes.Tests.RibbonLayoutTests.",
+        "FullyQualifiedName~FieldCodes.Tests.SettingsRegistryTests."
       ],
       "civil3d": [],
       "civil3dManual": [],
