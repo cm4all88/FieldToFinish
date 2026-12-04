@@ -231,4 +231,35 @@ public sealed class IntegrationTests
         var r = new IntegrationEngine(Profile()).Run(new[] { a, b });
         Assert.NotEmpty(r.CoordinateIssues);
     }
+
+    // ------------------------------------------------------------------ build geometry
+
+    [Fact]
+    public void IntervalPolylineKeepsInteriorVerticesAndInterpolatesElevation()
+    {
+        // A 3-vertex line rising 0 -> 10 -> 20 in Z over two 10-ft legs.
+        var v = new List<CPoint> { new CPoint(0, 0, 0), new CPoint(0, 10, 10), new CPoint(0, 20, 20) };
+        var stations = new[] { 0.0, 10.0, 20.0 };
+        var span = IntegrationGeometry.IntervalPolyline(v, stations, 5, 15);
+        Assert.Equal(3, span.Count);
+        Assert.Equal(5.0, span[0].Z, 6);    // interpolated start elevation
+        Assert.Equal(10.0, span[1].Z, 6);   // the real interior vertex is kept
+        Assert.Equal(15.0, span[2].Z, 6);   // interpolated end elevation
+    }
+
+    [Fact]
+    public void RetainedPolylinesReturnsFullLineWhenFullyRetainedAndOnePerIntervalWhenPartial()
+    {
+        var line = CF.Line3("L1", "V-SURF", 0, 0, 0, 0, 100, 0);
+        Assert.Single(IntegrationGeometry.RetainedPolylines(line, null));  // fully retained -> whole line
+
+        var intervals = new List<CoverageInterval>
+        {
+            new CoverageInterval { Start = 0, End = 20 },
+            new CoverageInterval { Start = 60, End = 100 }   // two distinct unique extensions
+        };
+        var polys = IntegrationGeometry.RetainedPolylines(line, intervals);
+        Assert.Equal(2, polys.Count);                                       // never collapsed to one representative
+        Assert.All(polys, p => Assert.True(p.Count >= 2));
+    }
 }
