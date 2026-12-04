@@ -719,6 +719,7 @@
         "FullyQualifiedName~FieldCodes.Tests.FtfSettingsTests.",
         "FullyQualifiedName~FieldCodes.Tests.GateSourceTests.",
         "FullyQualifiedName~FieldCodes.Tests.HarnessContractTests.",
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationTests.",
         "FullyQualifiedName~FieldCodes.Tests.LabelEverythingFixTests.",
         "FullyQualifiedName~FieldCodes.Tests.LayerAppearanceTests.",
         "FullyQualifiedName~FieldCodes.Tests.LegalCompositionTests.",
@@ -1505,6 +1506,7 @@
         "FullyQualifiedName~FieldCodes.Tests.FtfSettingsTests.",
         "FullyQualifiedName~FieldCodes.Tests.GateSourceTests.",
         "FullyQualifiedName~FieldCodes.Tests.HarnessContractTests.",
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationTests.",
         "FullyQualifiedName~FieldCodes.Tests.LabelEverythingFixTests.",
         "FullyQualifiedName~FieldCodes.Tests.LegalCompositionTests.",
         "FullyQualifiedName~FieldCodes.Tests.LegalDescriptionTests.",
@@ -1545,6 +1547,25 @@
         },
         "civil3d": null,
         "notes": "No result of the hand-run Civil 3D runners (civil3dManual) is recorded."
+      }
+    },
+    {
+      "id": "integrate",
+      "title": "Multi-drawing survey integration (FTFINTEGRATE)",
+      "shared": false,
+      "paths": [
+        "src/FieldCodes/Integrate/**",
+        "tests/FieldCodes.Tests/Integrate/**"
+      ],
+      "unitTests": [
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationTests."
+      ],
+      "civil3d": [],
+      "civil3dManual": [],
+      "verified": {
+        "unit": null,
+        "civil3d": null,
+        "notes": "New headless integration engine; unit tests written here but not yet executed on a gate at the time of writing."
       }
     },
     {

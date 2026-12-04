@@ -1,0 +1,234 @@
+using System.Collections.Generic;
+using System.Linq;
+using FieldCodes;
+using FieldCodes.Compare;
+using FieldCodes.Integrate;
+
+namespace FieldCodes.Tests;
+
+/// <summary>
+/// Headless N-way survey-drawing integration. These run the real IntegrationEngine over datasets
+/// built from plain geometry; they do NOT touch Civil 3D (the extract/build commands are validated
+/// separately on the install gate). They lock the critical matching rules: direct-evidence-only
+/// suppression (no transitive clusters), coverage-based linework dedup, order independence,
+/// point-number accountability, surface-eligibility separate from plot state, and complete accounting.
+/// </summary>
+public sealed class IntegrationTests
+{
+    private static CompareProfile Profile() => CompareProfile.CreateDefault();
+
+    private static IntegrationSource Src(string id, params CompareFeature[] fs)
+    {
+        var d = new CompareDataset { Source = CompareSource.Survey, Name = id, UnitsPerFoot = 1.0 };
+        foreach (var f in fs) d.Add(f);
+        return new IntegrationSource
+        {
+            SourceId = id, Name = id, UnitsPerFoot = 1.0, Dataset = d,
+            CoordinateSystem = "WA-S", HorizontalUnit = "USFT", VerticalUnit = "USFT", VerticalDatum = "NAVD88"
+        };
+    }
+
+    private static CompareFeature Pt(string handle, string desc, double x, double y, double z = 0, long? number = null)
+    {
+        var f = CF.Cogo(handle, desc, x, y, z);
+        if (number.HasValue) f.Attributes = new Dictionary<string, string> { { "PointNumber", number.Value.ToString() } };
+        return f;
+    }
+
+    private static IntegrationResult Run(params IntegrationSource[] sources) => new IntegrationEngine(Profile()).Run(sources);
+
+    private static FeatureVerdict V(IntegrationResult r, string src, string handle) => r.Find(src, handle);
+
+    // ------------------------------------------------------------------ points
+
+    [Fact]
+    public void DuplicatePointsOnDifferentNumbersAreConsolidatedAndBothNumbersKept()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "WV 5", 10, 10, 0, 100)),
+            Src("b", Pt("B1", "WV 9", 10.2, 10, 0, 251)));   // same valve, different number
+        var retained = r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Retained);
+        var suppressed = r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Suppressed);
+        Assert.Equal(1, retained);
+        Assert.Equal(1, suppressed);
+        // both original numbers are preserved under the retained point
+        var rec = Assert.Single(r.PointNumbers);
+        Assert.Equal(2, rec.Members.Count);
+        Assert.Contains(rec.Members, m => m.Contains("100"));
+        Assert.Contains(rec.Members, m => m.Contains("251"));
+        // the suppressed duplicate is surface-ineligible; the retained one stays eligible
+        Assert.False(r.Verdicts.Single(v => v.Disposition == IntegrationDisposition.Suppressed).SurfaceEligible);
+        Assert.True(r.Verdicts.Single(v => v.Disposition == IntegrationDisposition.Retained).SurfaceEligible);
+    }
+
+    [Fact]
+    public void SamePointNumberWithDifferentCoordinatesIsFlaggedNotResolved()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "WV 5", 10, 10, 0, 100)),
+            Src("b", Pt("B1", "WV 5", 80, 80, 0, 100)));   // same number, far apart
+        Assert.Contains(r.Review, x => x.Kind == "point-number-collision");
+        // nothing suppressed: both measured positions preserved
+        Assert.DoesNotContain(r.Verdicts, v => v.Disposition == IntegrationDisposition.Suppressed);
+    }
+
+    [Fact]
+    public void ThreeOverlappingSourcesKeepOneAndSuppressTwoDuplicates()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "WV 5", 10, 10, 0, 100)),
+            Src("b", Pt("B1", "WV 6", 10.15, 10, 0, 200)),
+            Src("c", Pt("C1", "WV 7", 10.0, 10.2, 0, 300)));
+        Assert.Equal(1, r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Retained));
+        Assert.Equal(2, r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Suppressed));
+    }
+
+    [Fact]
+    public void DuplicateMatchingIsNotTransitive()
+    {
+        // A~B (0.4 ft) and B~C (0.4 ft) but A~C (0.8 ft) exceeds the 0.5 ft same-monument tolerance.
+        // Connected components would wrongly collapse all three; direct-evidence must keep A and C.
+        var r = Run(
+            Src("a", Pt("A1", "WV 5", 10.0, 10, 0)),
+            Src("b", Pt("B1", "WV 5", 10.4, 10, 0)),
+            Src("c", Pt("C1", "WV 5", 10.8, 10, 0)));
+        Assert.Equal(2, r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Retained));
+        Assert.Equal(1, r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Suppressed));
+        // the one that is suppressed (B) names a RETAINED representative with direct evidence
+        var sup = r.Verdicts.Single(v => v.Disposition == IntegrationDisposition.Suppressed);
+        var rep = r.Verdicts.Single(v => v.Key == sup.RepresentativeKey);
+        Assert.Equal(IntegrationDisposition.Retained, rep.Disposition);
+    }
+
+    [Fact]
+    public void DifferentElevationsAtTheSamePlaceAreFlaggedNeverSuppressedOrAveraged()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "SSMH 5", 10, 10, 100.0)),
+            Src("b", Pt("B1", "SSMH 6", 10.1, 10, 105.0)));   // 5 ft vertical difference
+        Assert.Contains(r.Review, x => x.Kind == "elevation-discrepancy");
+        Assert.DoesNotContain(r.Verdicts, v => v.Disposition == IntegrationDisposition.Suppressed);
+        // original elevations are untouched
+        Assert.Equal(100.0, V(r, "a", "A1").Feature.Elevation);
+        Assert.Equal(105.0, V(r, "b", "B1").Feature.Elevation);
+    }
+
+    [Fact]
+    public void CoincidentButDifferentUtilityTypesAreFlaggedNotMerged()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "SSMH 5", 10, 10, 0)),    // sanitary MH
+            Src("b", Pt("B1", "WV 5", 10.2, 10, 0)));   // water valve
+        Assert.DoesNotContain(r.Verdicts, v => v.Disposition == IntegrationDisposition.Suppressed);
+        Assert.Contains(r.Review, x => x.Kind == "classification-conflict");
+    }
+
+    // ------------------------------------------------------------------ lines
+
+    [Fact]
+    public void PartialLineworkOverlapSuppressesOnlyTheOverlapAndKeepsUniqueExtensions()
+    {
+        var r = Run(
+            Src("a", CF.Line("A1", "V-SURF-CURB-E", 0, 0, 100, 0)),
+            Src("b", CF.Line("B1", "V-SURF-CURB-E", 50, 0, 150, 0)));
+        var sup = r.Verdicts.Single(v => v.Disposition == IntegrationDisposition.Suppressed);
+        Assert.NotEmpty(sup.SuppressedIntervals);
+        Assert.NotEmpty(sup.RetainedIntervals);   // the 100->150 extension is preserved
+        Assert.True(r.Summarize(1.0).FootageRetained > 30);
+    }
+
+    [Fact]
+    public void SegmentedLineworkIsRecognisedAsDuplicateOfOneContinuousLine()
+    {
+        var r = Run(
+            Src("a", CF.Line("A1", "V-SURF-EOP-E", 0, 0, 300, 0)),          // continuous
+            Src("b", CF.Line("B1", "V-SURF-EOP-E", 0, 0, 100, 0),
+                     CF.Line("B2", "V-SURF-EOP-E", 100, 0, 200, 0),
+                     CF.Line("B3", "V-SURF-EOP-E", 200, 0, 300, 0)));        // three segments
+        Assert.Equal(IntegrationDisposition.Retained, V(r, "a", "A1").Disposition);
+        foreach (var h in new[] { "B1", "B2", "B3" })
+            Assert.Equal(IntegrationDisposition.Suppressed, V(r, "b", h).Disposition);
+    }
+
+    [Fact]
+    public void ParallelButDistinctLinesAreNotSuppressed()
+    {
+        var r = Run(
+            Src("a", CF.Line("A1", "V-SURF-CURB-E", 0, 0, 100, 0)),
+            Src("b", CF.Line("B1", "V-SURF-CURB-E", 0, 3, 100, 3)));   // 3 ft away, parallel
+        Assert.DoesNotContain(r.Verdicts, v => v.Disposition == IntegrationDisposition.Suppressed);
+    }
+
+    [Fact]
+    public void LongLineworkIsComparedThroughoutItsGeometryNotJustEndpoints()
+    {
+        // A short segment coincident with the MIDDLE of a long line must be found as a duplicate,
+        // proving the index/coverage span the whole geometry (features crossing section seams).
+        var r = Run(
+            Src("a", CF.Line("A1", "V-SURF-EOP-E", 0, 0, 1000, 0)),
+            Src("b", CF.Line("B1", "V-SURF-EOP-E", 480, 0, 520, 0)));
+        Assert.Equal(IntegrationDisposition.Retained, V(r, "a", "A1").Disposition);
+        Assert.Equal(IntegrationDisposition.Suppressed, V(r, "b", "B1").Disposition);
+    }
+
+    // ------------------------------------------------------------------ robustness
+
+    [Fact]
+    public void StrayGeometryFarFromEverythingIsRetainedAndHarmless()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "WV 5", 10, 10, 0), Pt("A2", "WV 6", 999000, 500000, 0)),
+            Src("b", Pt("B1", "WV 7", 10.2, 10, 0)));
+        Assert.Equal(IntegrationDisposition.Retained, V(r, "a", "A2").Disposition);  // the outlier
+        Assert.Equal(1, r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Suppressed)); // only the real dup
+    }
+
+    [Fact]
+    public void ResultIsIndependentOfSourceProcessingOrder()
+    {
+        var a = Src("a", Pt("A1", "WV 5", 10, 10, 0, 100));
+        var b = Src("b", Pt("B1", "WV 6", 10.2, 10, 0, 200));
+        var c = Src("c", Pt("C1", "SSMH 5", 40, 40, 0, 300));
+        var forward = new IntegrationEngine(Profile()).Run(new[] { a, b, c });
+        var reverse = new IntegrationEngine(Profile()).Run(new[] { c, b, a });
+        string Shape(IntegrationResult r) => string.Join(";",
+            r.Verdicts.OrderBy(v => v.Key).Select(v => v.Key + "=" + v.Disposition));
+        Assert.Equal(Shape(forward), Shape(reverse));
+    }
+
+    [Fact]
+    public void NativeObjectMetadataIsPreservedOnEveryVerdict()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "WV 5", 10, 10, 42.5, 100)),
+            Src("b", Pt("B1", "WV 6", 10.2, 10, 42.5, 200)));
+        foreach (var v in r.Verdicts)
+        {
+            Assert.Equal("COGOPOINT", v.Feature.EntityType);     // native type carried, not flattened
+            Assert.Equal(42.5, v.Feature.Elevation);             // measured Z untouched
+            Assert.NotNull(v.Feature.Attribute("PointNumber"));  // point number carried
+        }
+    }
+
+    [Fact]
+    public void EveryFeatureIsAccountedForAndTheBalanceChecks()
+    {
+        var r = Run(
+            Src("a", Pt("A1", "WV 5", 10, 10, 0, 100), CF.Line("A2", "V-SURF-CURB-E", 0, 0, 100, 0)),
+            Src("b", Pt("B1", "WV 6", 10.2, 10, 0, 200), Pt("B2", "SSMH 5", 500, 500, 0, 201)),
+            Src("c", CF.Line("C1", "V-SURF-CURB-E", 50, 0, 150, 0)));
+        var s = r.Summarize(1.0);
+        Assert.Equal(5, s.TotalFeatures);
+        Assert.True(s.Balances);                                   // retained + suppressed + review == total
+    }
+
+    [Fact]
+    public void MismatchedCoordinateSystemIsFlagged()
+    {
+        var a = Src("a", Pt("A1", "WV 5", 10, 10, 0));
+        var b = Src("b", Pt("B1", "WV 6", 10.2, 10, 0));
+        b.CoordinateSystem = "DIFFERENT-ZONE";
+        var r = new IntegrationEngine(Profile()).Run(new[] { a, b });
+        Assert.NotEmpty(r.CoordinateIssues);
+    }
+}
