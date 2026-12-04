@@ -190,7 +190,9 @@ public sealed class PlanDecisionsReportQcTests
         Assert.False(CompareQc.Passes(checks));
         Assert.False(checks.Single(x => x.Code == "APPLIED").Passed);
         Assert.False(checks.Single(x => x.Code == "DISCREPANCIES").Passed);
-        Assert.False(checks.Single(x => x.Code == "NOT-EVALUATED").Passed);
+        // Geometry-first: an unmapped layer is no longer "not evaluated" (that check now passes); QC
+        // still fails here because the plan is unapplied and the discrepancy is undecided.
+        Assert.True(checks.Single(x => x.Code == "NOT-EVALUATED").Passed);
 
         // Resolve the review items, apply the plan, and the drawing passes.
         var decisions = new ReviewDecisionSet();

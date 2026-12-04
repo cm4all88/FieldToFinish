@@ -74,7 +74,7 @@ public sealed class IntegrationCacheTests
         {
             CacheFolder = "cache",
             OutputFolder = "out",
-            Sources = { new IntegrationSourceSpec { Drawing = @"C:\jobs\PMX_125_Artic_Ice.dwg" } }
+            Sources = { new IntegrationSourceSpec { Drawing = "jobs/PMX_125_Artic_Ice.dwg" } }
         };
         Assert.Equal("PMX_125_Artic_Ice", m.IdFor(m.Sources[0]));
         var back = IntegrationManifest.FromJson(m.ToJson());
