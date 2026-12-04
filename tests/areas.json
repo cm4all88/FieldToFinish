@@ -720,6 +720,7 @@
         "FullyQualifiedName~FieldCodes.Tests.GateSourceTests.",
         "FullyQualifiedName~FieldCodes.Tests.HarnessContractTests.",
         "FullyQualifiedName~FieldCodes.Tests.IntegrationTests.",
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationCacheTests.",
         "FullyQualifiedName~FieldCodes.Tests.LabelEverythingFixTests.",
         "FullyQualifiedName~FieldCodes.Tests.LayerAppearanceTests.",
         "FullyQualifiedName~FieldCodes.Tests.LegalCompositionTests.",
@@ -1507,6 +1508,7 @@
         "FullyQualifiedName~FieldCodes.Tests.GateSourceTests.",
         "FullyQualifiedName~FieldCodes.Tests.HarnessContractTests.",
         "FullyQualifiedName~FieldCodes.Tests.IntegrationTests.",
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationCacheTests.",
         "FullyQualifiedName~FieldCodes.Tests.LabelEverythingFixTests.",
         "FullyQualifiedName~FieldCodes.Tests.LegalCompositionTests.",
         "FullyQualifiedName~FieldCodes.Tests.LegalDescriptionTests.",
@@ -1558,7 +1560,8 @@
         "tests/FieldCodes.Tests/Integrate/**"
       ],
       "unitTests": [
-        "FullyQualifiedName~FieldCodes.Tests.IntegrationTests."
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationTests.",
+        "FullyQualifiedName~FieldCodes.Tests.IntegrationCacheTests."
       ],
       "civil3d": [],
       "civil3dManual": [],
