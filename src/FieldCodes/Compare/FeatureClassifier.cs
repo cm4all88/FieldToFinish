@@ -239,6 +239,48 @@ namespace FieldCodes.Compare
             return set;
         }
 
+        /// <summary>Distinctive layer/name tokens that name a utility SYSTEM, so an unmapped
+        /// consultant object can still be placed in a system from the evidence it carries (its
+        /// layer "V-STRM-PNT" or its code "SDCB"). Only tokens that are unambiguous on their own
+        /// are listed, so this never guesses a system from a stray two-letter fragment.</summary>
+        private static readonly KeyValuePair<string, string>[] SystemLayerTokens =
+        {
+            new KeyValuePair<string,string>("STRM","STORM"), new KeyValuePair<string,string>("STORM","STORM"),
+            new KeyValuePair<string,string>("STMDR","STORM"), new KeyValuePair<string,string>("STRMDR","STORM"),
+            new KeyValuePair<string,string>("SSWR","SANITARY"), new KeyValuePair<string,string>("SANI","SANITARY"),
+            new KeyValuePair<string,string>("SAN","SANITARY"), new KeyValuePair<string,string>("SEWER","SANITARY"), new KeyValuePair<string,string>("SEW","SANITARY"),
+            new KeyValuePair<string,string>("WATR","WATER"), new KeyValuePair<string,string>("WATER","WATER"), new KeyValuePair<string,string>("WTR","WATER"),
+            new KeyValuePair<string,string>("GAS","GAS"), new KeyValuePair<string,string>("NGAS","GAS"),
+            new KeyValuePair<string,string>("POWR","POWER"), new KeyValuePair<string,string>("POWER","POWER"), new KeyValuePair<string,string>("ELEC","POWER"), new KeyValuePair<string,string>("UELE","POWER"),
+            new KeyValuePair<string,string>("COMM","COMM"), new KeyValuePair<string,string>("TELE","COMM"), new KeyValuePair<string,string>("FIBER","COMM"), new KeyValuePair<string,string>("FIBR","COMM"), new KeyValuePair<string,string>("CATV","COMM"),
+        };
+
+        /// <summary>The utility system an unmapped feature most likely belongs to, inferred from its
+        /// layer first (the strongest evidence: V-STRM-PNT -&gt; STORM) and then from its code prefix
+        /// (SDCB -&gt; STORM, SSMH -&gt; SANITARY, WTV/WTFH -&gt; WATER). Null when nothing names a system,
+        /// so a topo-layered object is never forced into one. Used to confirm, geometry-first, that
+        /// a coincident consultant object is our feature's equivalent without any profile mapping.</summary>
+        public static string SystemHint(CompareFeature f)
+        {
+            if (f == null) return null;
+            var tokens = new HashSet<string>(StringComparer.Ordinal);
+            if (!string.IsNullOrEmpty(f.Layer))
+                foreach (var t in Regex.Split(f.Layer.ToUpperInvariant(), "[^A-Z0-9]+"))
+                    if (t.Length >= 3) tokens.Add(t);
+            foreach (var pair in SystemLayerTokens)
+                if (tokens.Contains(pair.Key)) return pair.Value;
+
+            var code = CodeOf(f.Description);
+            if (!string.IsNullOrEmpty(code))
+            {
+                var up = code.ToUpperInvariant();
+                if (up.StartsWith("SD") || up.StartsWith("STM") || up.StartsWith("STRM")) return "STORM";
+                if (up.StartsWith("SS") || up.StartsWith("SAN") || up.StartsWith("SEW")) return "SANITARY";
+                if (up.StartsWith("WT") || up.StartsWith("WV") || up.StartsWith("WF") || up.StartsWith("FH") || up.StartsWith("HYD") || up.StartsWith("WM")) return "WATER";
+            }
+            return null;
+        }
+
         /// <summary>True when two features share at least one distinctive identity token -- the
         /// geometry-first signal that a coincident pair may be the same feature regardless of layer
         /// or entity type (a "WATER VALVE" description beside a block named "WATER-VALVE").</summary>

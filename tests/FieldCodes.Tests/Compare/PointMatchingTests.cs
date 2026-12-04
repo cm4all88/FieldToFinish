@@ -124,8 +124,10 @@ public sealed class PointMatchingTests
         var s = CF.Survey(); s.Add(CF.Cogo("S1", "HH 1", 400, 400, 0));
         var c = CF.Consultant(); c.Add(CF.Block("C1", "E-MISC", "XYZ123", 400.5, 400));
         var r = CF.R(CF.Run(s, c), "S1");
+        // Coincident but the consultant object is unclassified and its layer names no system, so we
+        // cannot confirm it is the same feature -> review (never auto-suppressed, never "map a layer").
         Assert.Equal(MatchStatus.NeedsReview, r.Status);
-        Assert.Contains(r.Notes, n => n.Contains("unmapped"));
+        Assert.Contains(r.Notes, n => n.Contains("unclassified"));
     }
 
     [Fact]
@@ -229,6 +231,59 @@ public sealed class PointMatchingTests
             new Dictionary<string, string> { { "ASSET", "Y8Q" } }));
         var r = CF.R(CF.Run(s, c), "S1");
         Assert.Equal(MatchStatus.Excluded, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
+    }
+
+    // ----------------- geometry-first: OUR classified utility vs an UNMAPPED consultant object
+    // (reproduces the TDLE S12 production report: consultant SUE points 0.1-0.3 ft away whose
+    // codes/layers the profile did not map, so our utilities fell to review instead of matching).
+
+    [Fact]
+    public void OurValveMatchesAnUnmappedConsultantPointWhenItsLayerNamesTheSameSystem()
+    {
+        // Their COGO 'WTV' on 'V-WATR-PNT' is not in the profile, but the layer says WATER and it
+        // is 0.2 ft from our water valve -> the consultant's equivalent -> suppressed, no mapping.
+        var s = CF.Survey(); s.Add(CF.Cogo("S1", "WV 5", 10, 10, 0, "XF-UWAT-1"));
+        var c = CF.Consultant(); c.Add(CF.Cogo("C1", "WTV", 10.2, 10, 0, "V-WATR-PNT"));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal("WATER-VALVE", r.Category);
+        Assert.Equal(MatchStatus.Matched, r.Status);
+        Assert.Equal(PlannedAction.Nonplot, r.Action);
+        Assert.DoesNotContain(r.Notes, n => n.Contains("map its layer"));
+    }
+
+    [Fact]
+    public void ConsultantCodeWithAnAppendedPointNumberStillClassifiesAndMatches()
+    {
+        // 'SSMH124022' -> SSMH (trailing point number stripped) -> SAN-MH -> clean match.
+        var s = CF.Survey(); s.Add(CF.Cogo("S1", "SSMH 5", 10, 10, 0, "XF-USAN-1"));
+        var c = CF.Consultant(); c.Add(CF.Cogo("C1", "SSMH124022", 10.2, 10, 0, "V-SSWR-PNT"));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal("SAN-MH", r.Category);
+        Assert.Equal(MatchStatus.Matched, r.Status);
+    }
+
+    [Fact]
+    public void AnUnmappedConsultantObjectOnATopoLayerWithNoSystemGoesToReviewNotSuppressed()
+    {
+        // 'TPGUY' on 'V-TOPO-PNT': unclassified and no system evidence -> uncertain -> review,
+        // never auto-suppressed.
+        var s = CF.Survey(); s.Add(CF.Cogo("S1", "GYA 5", 10, 10, 0, "XF-UMSC-1"));
+        var c = CF.Consultant(); c.Add(CF.Cogo("C1", "TPGUY", 10.2, 10, 0, "V-TOPO-PNT"));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.Equal(MatchStatus.NeedsReview, r.Status);
+        Assert.Equal(PlannedAction.None, r.Action);
+    }
+
+    [Fact]
+    public void AnUnmappedConsultantObjectOfADifferentSystemIsNotSuppressed()
+    {
+        // Coincident, but the consultant layer says STORM while ours is a WATER valve: not the same
+        // utility -> never suppressed on location alone.
+        var s = CF.Survey(); s.Add(CF.Cogo("S1", "WV 5", 10, 10, 0, "XF-UWAT-1"));
+        var c = CF.Consultant(); c.Add(CF.Cogo("C1", "ZZZ", 10.2, 10, 0, "V-STRM-PNT"));
+        var r = CF.R(CF.Run(s, c), "S1");
+        Assert.NotEqual(MatchStatus.Matched, r.Status);
         Assert.Equal(PlannedAction.None, r.Action);
     }
 

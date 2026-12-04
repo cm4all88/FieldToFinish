@@ -142,13 +142,44 @@ namespace FieldCodes.Compare
 
             if (unknown.Count > 0)
             {
+                // Geometry-first: our feature IS a recognised utility, and the consultant shows an
+                // object at effectively the same point. The consultant object is not classified
+                // (its code/layer isn't in the profile), but its own layer or code usually names the
+                // utility system (V-STRM-PNT, SDCB -> STORM). When that system matches ours, it is
+                // the consultant's equivalent of our feature -- treat it as the same object and
+                // suppress ours, with no profile mapping required. No system evidence -> we cannot be
+                // sure, so review. This never asks the user to "map a layer".
                 var near = unknown[0];
-                r.Status = MatchStatus.NeedsReview;
-                r.Confidence = 0.3;
                 r.MatchedIds.Add(near.Feature.Id);
                 r.MatchedHandles.Add(HandleOf(near.Feature));
                 r.HorizontalOffset = near.Distance;
-                r.Note(string.Format(CultureInfo.InvariantCulture, "unmapped consultant object {0:0.00} ft away ({1}); map its layer or block in the profile",
+                var hint = FeatureClassifier.SystemHint(near.Feature);
+                var corroborated = (!string.IsNullOrEmpty(hint) && string.Equals(hint, s.Class.System, StringComparison.OrdinalIgnoreCase))
+                                   || FeatureClassifier.ShareIdentity(s, near.Feature);
+                var discrepancyTol = ctx.Feet(profile.PointDiscrepancyTolerance(category));
+                var catName = category != null ? category.Name : s.Class.Category;
+                if (corroborated && near.Distance <= discrepancyTol)
+                {
+                    r.Status = MatchStatus.Matched;
+                    r.Confidence = Math.Min(s.Class.Confidence, 0.8);
+                    r.Note(string.Format(CultureInfo.InvariantCulture,
+                        "consultant shows a {0} object {1:0.00} ft away on {2} (not mapped, but the same {3} feature by location and system); suppressed as redundant",
+                        string.IsNullOrEmpty(hint) ? s.Class.System : hint, near.Distance / ctx.UnitsPerFoot, near.Feature.Layer ?? "its layer", catName));
+                    return r;
+                }
+                if (corroborated)
+                {
+                    r.Status = MatchStatus.Discrepancy;
+                    r.Confidence = 0.6;
+                    r.Note(string.Format(CultureInfo.InvariantCulture,
+                        "consultant shows the same {0} feature {1:0.00} ft away, beyond the {2:0.00} ft tolerance; left plotting and flagged",
+                        catName, near.Distance / ctx.UnitsPerFoot, discrepancyTol / ctx.UnitsPerFoot));
+                    return r;
+                }
+                r.Status = MatchStatus.NeedsReview;
+                r.Confidence = 0.4;
+                r.Note(string.Format(CultureInfo.InvariantCulture,
+                    "a consultant object is {0:0.00} ft away ({1}) but is unclassified and its system is unclear; confirm whether it is the same feature",
                     near.Distance / ctx.UnitsPerFoot, near.Feature.Describe()));
                 return r;
             }
