@@ -145,7 +145,7 @@ namespace Autodesk.Civil.DatabaseServices
         public string PrimaryPointGroupName { get; }
         public void ResetLabelLocation() { }
         public void ResetLabel() { }
-        public bool ApplyDescriptionKeys { get; set; }
+        public void ApplyDescriptionKeys() { }
         public string AdditionalDescription { get; set; }
     }
 
@@ -155,7 +155,6 @@ namespace Autodesk.Civil.DatabaseServices
         public ObjectId Add(Point3d location) { return ObjectId.Null; }
         public ObjectId Add(Point3d location, string description) { return ObjectId.Null; }
         public ObjectId Add(Point3d location, string description, bool useNextPointNumber) { return ObjectId.Null; }
-        public ObjectId Add(Point3d location, string description, bool useNextPointNumber, bool applyDescriptionKeys) { return ObjectId.Null; }
         public ObjectId GetPointByPointNumber(uint number) { return ObjectId.Null; }
         public bool Contains(uint number) { return false; }
         public void Remove(ObjectId id) { }

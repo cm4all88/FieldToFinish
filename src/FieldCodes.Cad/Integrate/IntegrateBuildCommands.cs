@@ -150,11 +150,11 @@ namespace FieldCodes.Cad.Integrate
             EnsureReviewLayer(db, tr);
             var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
 
-            var used = new HashSet<long>();
+            var numbering = new Numbering();
             foreach (ObjectId id in cdoc.CogoPoints)
             {
                 var ex = tr.GetObject(id, OpenMode.ForRead) as CivDb.CogoPoint;
-                if (ex != null) used.Add(ex.PointNumber);
+                if (ex != null) numbering.Seed(ex.PointNumber);
             }
 
             foreach (var v in result.Verdicts)
@@ -168,8 +168,8 @@ namespace FieldCodes.Cad.Integrate
                     var f = v.Feature;
                     if (f.Kind == FeatureKind.Point)
                     {
-                        if (!string.IsNullOrEmpty(f.BlockName)) BuildBlockOrPoint(db, tr, cdoc, bt, v, review, used, outcome);
-                        else BuildPoint(db, tr, cdoc, v, review, used, outcome);
+                        if (!string.IsNullOrEmpty(f.BlockName)) BuildBlockOrPoint(db, tr, cdoc, bt, v, review, numbering, outcome);
+                        else BuildPoint(db, tr, cdoc, v, review, numbering, outcome);
                     }
                     else if (f.Kind == FeatureKind.Line) BuildLines(db, tr, v, review, outcome);
                     else outcome.Report.Skip(f, "no native survey form (" + f.Kind + ")");
@@ -188,28 +188,26 @@ namespace FieldCodes.Cad.Integrate
             return outcome;
         }
 
-        private static void BuildPoint(Database db, Transaction tr, CivApp.CivilDocument cdoc, FeatureVerdict v, bool review, HashSet<long> used, BuildOutcome outcome)
+        private static void BuildPoint(Database db, Transaction tr, CivApp.CivilDocument cdoc, FeatureVerdict v, bool review, Numbering numbering, BuildOutcome outcome)
         {
             var f = v.Feature;
             var z = f.Elevation ?? (f.Position.HasZ ? f.Position.Z : 0.0);
             var loc = new Point3d(f.Position.X, f.Position.Y, z);
-            // Item 2: keep the raw description and let the template's description keys assign the point
-            // and label styles (and the full description) from it.
-            var id = cdoc.CogoPoints.Add(loc, f.Description ?? string.Empty, true, true);
+            // Create the point (we set the number ourselves, below), then let the template's description
+            // keys assign the point and label styles and the full description from the raw description.
+            var id = cdoc.CogoPoints.Add(loc, f.Description ?? string.Empty, false);
             var cp = (CivDb.CogoPoint)tr.GetObject(id, OpenMode.ForWrite);
-            cp.ApplyDescriptionKeys = true;
-            var layer = review ? ReviewLayer : f.Layer;             // item 1 / item 6
+            cp.ApplyDescriptionKeys();                                // item 2 (a method in the Civil 3D API)
+            var layer = review ? ReviewLayer : f.Layer;              // item 1 / item 6
             if (!string.IsNullOrEmpty(layer)) { try { cp.Layer = layer; } catch { /* layer absent in template */ } }
 
-            long integrated = cp.PointNumber;                        // the auto-assigned number
+            // Item 10: keep the original number when it is free; otherwise take the next free number and
+            // record the remap -- measured data is never overwritten or moved to satisfy a number.
             long desired;
-            if (TryNumber(f, out desired) && desired > 0 && desired <= uint.MaxValue && !used.Contains(desired) && !cdoc.CogoPoints.Contains((uint)desired))
-            {
-                try { cp.PointNumber = (uint)desired; integrated = desired; }
-                catch (System.Exception) { outcome.Report.Remapped(f, desired, integrated); }   // keep the measured data, not the number
-            }
-            else if (desired > 0) outcome.Report.Remapped(f, desired, integrated);
-            used.Add(integrated);
+            var want = TryNumber(f, out desired) && desired > 0 && desired <= uint.MaxValue ? desired : 0;
+            var integrated = numbering.Take(want);
+            if (want > 0 && integrated != want) outcome.Report.Remapped(f, want, integrated);
+            try { cp.PointNumber = (uint)integrated; } catch (System.Exception) { /* keep the number Add assigned */ }
             outcome.Built[v.Key] = integrated;
 
             StampXData(db, tr, cp, v, integrated);
@@ -217,12 +215,12 @@ namespace FieldCodes.Cad.Integrate
             else { outcome.Report.Point(); if (v.SurfaceEligible) outcome.SurfaceNumbers.Add(integrated); }
         }
 
-        private static void BuildBlockOrPoint(Database db, Transaction tr, CivApp.CivilDocument cdoc, BlockTable bt, FeatureVerdict v, bool review, HashSet<long> used, BuildOutcome outcome)
+        private static void BuildBlockOrPoint(Database db, Transaction tr, CivApp.CivilDocument cdoc, BlockTable bt, FeatureVerdict v, bool review, Numbering numbering, BuildOutcome outcome)
         {
             var f = v.Feature;
             if (!bt.Has(f.BlockName))
             {
-                BuildPoint(db, tr, cdoc, v, review, used, outcome);
+                BuildPoint(db, tr, cdoc, v, review, numbering, outcome);
                 outcome.Report.Note(f, "block '" + f.BlockName + "' not in template; kept as a COGO point");
                 return;
             }
@@ -235,7 +233,7 @@ namespace FieldCodes.Cad.Integrate
                 var tmplSig = IntegrateCommands.BlockSignatureOf((BlockTableRecord)tr.GetObject(bt[f.BlockName], OpenMode.ForRead));
                 if (srcSig != tmplSig)
                 {
-                    BuildPoint(db, tr, cdoc, v, true, used, outcome);   // force onto the review layer/group
+                    BuildPoint(db, tr, cdoc, v, true, numbering, outcome);   // force onto the review layer/group
                     outcome.Report.Note(f, "block '" + f.BlockName + "' template definition differs from source (" + srcSig + " vs " + tmplSig + "); inserted as a REVIEW point, verify the symbol");
                     return;
                 }
@@ -407,6 +405,24 @@ namespace FieldCodes.Cad.Integrate
         private static void Check(List<string> lines, string label, bool ok)
         {
             lines.Add("  [" + (ok ? "ok " : "!! ") + "] " + label);
+        }
+    }
+
+    /// <summary>Hands out point numbers without collision: the original number when it is still free,
+    /// otherwise the next free number. Never reassigns a number already given out or already in the
+    /// drawing.</summary>
+    internal sealed class Numbering
+    {
+        private readonly HashSet<long> _used = new HashSet<long>();
+        private long _cursor = 1;
+
+        public void Seed(long n) { if (n > 0) _used.Add(n); }
+
+        public long Take(long desired)
+        {
+            if (desired > 0 && _used.Add(desired)) return desired;
+            while (!_used.Add(_cursor)) _cursor++;
+            return _cursor;
         }
     }
 
