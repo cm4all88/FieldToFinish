@@ -1,0 +1,45 @@
+name: CI (headless gate)
+
+# Compiles the whole plugin and runs the full unit-test suite without Civil 3D, the same
+# checks tools/check-before-push.sh runs on Linux. The Civil 3D runtime (AeccDbMgd) and the
+# accoreconsole smoke test still need a Civil 3D machine; those run via deploy/build-install-test.ps1.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  headless-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Plugin against the AutoCAD stand-ins (tests/CadCompileCheck)
+        run: dotnet build tests/CadCompileCheck -c Debug --nologo
+
+      - name: Plugin against the real AutoCAD 2024 API (tests/RealApiCompileCheck)
+        run: dotnet build tests/RealApiCompileCheck -c Debug --nologo
+
+      - name: Civil 3D smoke harnesses compile (tests/SmokeHarnessCompileCheck)
+        run: dotnet build tests/SmokeHarnessCompileCheck -c Debug --nologo
+
+      - name: Full unit-test suite (tests/FieldCodes.Tests)
+        run: >
+          dotnet test tests/FieldCodes.Tests -c Debug --nologo
+          --filter "FullyQualifiedName!~ReportSitsBesideTheDrawing"
+          --logger "trx;LogFileName=test-results.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: "**/test-results.trx"
+          if-no-files-found: ignore
