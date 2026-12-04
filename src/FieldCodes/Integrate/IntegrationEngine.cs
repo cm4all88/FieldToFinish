@@ -100,12 +100,16 @@ namespace FieldCodes.Integrate
             var order = points.OrderByDescending(Merit).ThenBy(f => Key(owner, f), StringComparer.Ordinal).ToList();
             var assigned = new Dictionary<CompareFeature, FeatureVerdict>();
             var recordByRep = new Dictionary<string, PointNumberRecord>();
+            var conflicted = new HashSet<CompareFeature>();
 
             foreach (var f in order)
             {
                 if (assigned.ContainsKey(f)) continue;
                 var rep = Emit(result, owner[f], f, IntegrationDisposition.Retained, "authoritative (highest-merit at this location)");
                 assigned[f] = rep;
+                // If an earlier pass flagged this feature as conflicting with another, it is retained
+                // but marked for review and kept out of the surface (never silently in production mapping).
+                if (conflicted.Contains(f)) { rep.Conflicted = true; rep.SurfaceEligible = false; }
 
                 var searchTol = Feet(_profile.PointTolerance(_profile.Category(f.Class.Category)), upf);
                 foreach (var n in grid.QueryFeatures(Box2.Of(f.Position).Expand(searchTol)))
@@ -124,8 +128,12 @@ namespace FieldCodes.Integrate
                     else if (rel == Rel.Conflict)
                     {
                         // Coincident but NOT a confident duplicate: flag it, leave n to be retained on
-                        // its own merits (never silently suppressed or dropped).
+                        // its own merits (never silently suppressed or dropped). Both the representative
+                        // and the conflicting point are marked for review and kept out of the surface, so
+                        // an unresolved conflict is visible and can never silently feed surface generation.
                         result.Review.Add(new IntegrationReviewItem { Kind = kind, SourceId = owner[f], Handle = f.Handle, OtherSourceId = owner[n], OtherHandle = n.Handle, Detail = kind + " at " + rep.Key });
+                        conflicted.Add(f); conflicted.Add(n);
+                        rep.Conflicted = true; rep.SurfaceEligible = false;
                     }
                 }
             }

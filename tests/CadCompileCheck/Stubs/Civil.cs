@@ -18,6 +18,7 @@ namespace Autodesk.Civil.ApplicationServices
         public static CivilDocument GetCivilDocument(Autodesk.AutoCAD.DatabaseServices.Database db) { return new CivilDocument(); }
         public Autodesk.Civil.DatabaseServices.Styles.StylesRoot Styles { get; } = new Autodesk.Civil.DatabaseServices.Styles.StylesRoot();
         public Autodesk.Civil.DatabaseServices.CogoPointCollection CogoPoints { get; } = new Autodesk.Civil.DatabaseServices.CogoPointCollection();
+        public Autodesk.Civil.DatabaseServices.PointGroupCollection PointGroups { get; } = new Autodesk.Civil.DatabaseServices.PointGroupCollection();
         public Autodesk.Civil.Settings.SettingsRoot Settings { get; } = new Autodesk.Civil.Settings.SettingsRoot();
         public Autodesk.AutoCAD.DatabaseServices.ObjectIdCollection GetSitelessAlignmentIds() { return new Autodesk.AutoCAD.DatabaseServices.ObjectIdCollection(); }
         public Autodesk.AutoCAD.DatabaseServices.ObjectIdCollection GetSurfaceIds() { return new Autodesk.AutoCAD.DatabaseServices.ObjectIdCollection(); }
@@ -158,6 +159,37 @@ namespace Autodesk.Civil.DatabaseServices
         public ObjectId GetPointByPointNumber(uint number) { return ObjectId.Null; }
         public bool Contains(uint number) { return false; }
         public void Remove(ObjectId id) { }
+        public IEnumerator<ObjectId> GetEnumerator() { yield break; }
+        IEnumerator IEnumerable.GetEnumerator() { return GetEnumerator(); }
+    }
+
+    public abstract class PointGroupQuery { }
+
+    public sealed class StandardPointGroupQuery : PointGroupQuery
+    {
+        public string IncludeNumbers { get; set; }
+        public string IncludeNames { get; set; }
+        public string ExcludeNumbers { get; set; }
+        public string ExcludeNames { get; set; }
+    }
+
+    public class PointGroup : Entity
+    {
+        public PointGroup() : base(IntPtr.Zero, false) { }
+        public string Name { get; set; }
+        public string Description { get; set; }
+        public void SetQuery(PointGroupQuery query) { }
+        public PointGroupQuery GetQuery() { return new StandardPointGroupQuery(); }
+        public uint[] GetPointNumbers() { return new uint[0]; }
+        public void Update() { }
+    }
+
+    public sealed class PointGroupCollection : IEnumerable<ObjectId>
+    {
+        public int Count { get; }
+        public ObjectId Add(string name) { return ObjectId.Null; }
+        public bool Contains(string name) { return false; }
+        public ObjectId this[string name] { get { return ObjectId.Null; } }
         public IEnumerator<ObjectId> GetEnumerator() { yield break; }
         IEnumerator IEnumerable.GetEnumerator() { return GetEnumerator(); }
     }

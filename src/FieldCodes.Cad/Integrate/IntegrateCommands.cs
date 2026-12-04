@@ -11,6 +11,7 @@ using FieldCodes.Cad.Compare;
 using FieldCodes.Integrate;
 
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
+using CivApp = Autodesk.Civil.ApplicationServices;
 
 namespace FieldCodes.Cad.Integrate
 {
@@ -41,12 +42,22 @@ namespace FieldCodes.Cad.Integrate
             var ed = doc.Editor;
 
             IntegrationManifest manifest; string manifestDir, manifestPath;
-            if (!LoadManifest(ed, out manifest, out manifestDir, out manifestPath)) return;
+            if (!ResolveManifest(ed, true, out manifest, out manifestDir, out manifestPath)) return;
 
+            int failed;
+            ExtractAll(manifest, manifestDir, doc.Database, ed, out failed);
+            if (failed == 0) ed.WriteMessage("\nReady for FTFINTEGRATEANALYZE.");
+        }
+
+        /// <summary>Extracts every source in the manifest into the cache, one drawing open at a time.
+        /// Resumable: a fresh cache entry that still matches its source is skipped. Returns the counts;
+        /// <paramref name="failed"/> is how many could not be read.</summary>
+        private static void ExtractAll(IntegrationManifest manifest, string manifestDir, Database hostDb, Editor ed, out int failed)
+        {
             var cacheFolder = manifest.ResolvedCacheFolder(manifestDir);
             Directory.CreateDirectory(cacheFolder);
-            var rules = CompareSession.RulesOrNull(doc.Database);
-            int extracted = 0, skipped = 0, failed = 0;
+            var rules = CompareSession.RulesOrNull(hostDb);
+            int extracted = 0, skipped = 0; failed = 0;
 
             foreach (var spec in manifest.Sources)
             {
@@ -57,7 +68,6 @@ namespace FieldCodes.Cad.Integrate
 
                 if (!File.Exists(drawingPath)) { ed.WriteMessage("\n  drawing not found: {0}", drawingPath); failed++; continue; }
 
-                // Resumable: a fresh cache entry that still matches the source is left alone.
                 IntegrationCacheEntry existing;
                 if (IntegrationCacheStore.TryLoad(cacheFolder, id, out existing) && !existing.IsStaleFor(new FileInfo(drawingPath)))
                 {
@@ -79,7 +89,6 @@ namespace FieldCodes.Cad.Integrate
             }
 
             ed.WriteMessage("\n\nExtract: {0} extracted, {1} already cached, {2} failed. Cache: {3}", extracted, skipped, failed, cacheFolder);
-            if (failed == 0) ed.WriteMessage("\nReady for FTFINTEGRATEANALYZE.");
         }
 
         /// <summary>Opens one source drawing as a side database (never as a document), reads its
@@ -106,6 +115,7 @@ namespace FieldCodes.Cad.Integrate
                             progress.Stage("Reading " + Path.GetFileName(drawingPath));
                             dataset = CompareDrawingReader.ReadSurvey(db, tr, profile, null, progress);
                         }
+                        StampBlockSignatures(db, tr, dataset);
                         tr.Commit();
 
                         var info = new FileInfo(drawingPath);
@@ -132,6 +142,38 @@ namespace FieldCodes.Cad.Integrate
             }
         }
 
+        /// <summary>Records each surveyed block's source definition signature on its feature, so BUILD
+        /// can tell when the office template holds a DIFFERENT definition under the same block name and
+        /// refuse to insert a wrong symbol silently (item 9).</summary>
+        private static void StampBlockSignatures(Database db, Transaction tr, CompareDataset dataset)
+        {
+            var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            var cache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in dataset.Features)
+            {
+                if (string.IsNullOrEmpty(f.BlockName)) continue;
+                string sig;
+                if (!cache.TryGetValue(f.BlockName, out sig))
+                {
+                    sig = bt.Has(f.BlockName) ? BlockSignatureOf((BlockTableRecord)tr.GetObject(bt[f.BlockName], OpenMode.ForRead)) : string.Empty;
+                    cache[f.BlockName] = sig;
+                }
+                if (sig.Length == 0) continue;
+                if (f.Attributes == null) f.Attributes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                f.Attributes["BlockSig"] = sig;
+            }
+        }
+
+        /// <summary>A lightweight, drawing-independent signature of a block definition: the count of
+        /// entities in it. Equal counts are treated as the same symbol; a different count means a
+        /// different definition under the same name.</summary>
+        internal static string BlockSignatureOf(BlockTableRecord btr)
+        {
+            var n = 0;
+            foreach (ObjectId _ in btr) n++;
+            return n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         /// <summary>Runs the headless N-way comparison over the cache and writes the result + reports.
         /// No CAD work -- the active drawing is only the command host.</summary>
         [CommandMethod("FTFINTEGRATEANALYZE", CommandFlags.Modal)]
@@ -142,28 +184,36 @@ namespace FieldCodes.Cad.Integrate
             var ed = doc.Editor;
 
             IntegrationManifest manifest; string manifestDir, manifestPath;
-            if (!LoadManifest(ed, out manifest, out manifestDir, out manifestPath)) return;
+            if (!ResolveManifest(ed, true, out manifest, out manifestDir, out manifestPath)) return;
+            IntegrationResult result; string outputFolder, stem; double upf;
+            if (AnalyzeAndSave(manifest, manifestDir, manifestPath, doc.Database, ed, out result, out outputFolder, out stem, out upf))
+                ed.WriteMessage("\nReview with FTFINTEGRATEREVIEW; build the consolidated drawing with FTFINTEGRATEBUILD.");
+        }
+
+        /// <summary>Runs the headless comparison over the cache and writes the result + reports.
+        /// Returns false (with a message) when there is nothing to analyze or the write failed.</summary>
+        private static bool AnalyzeAndSave(IntegrationManifest manifest, string manifestDir, string manifestPath, Database hostDb, Editor ed,
+                                           out IntegrationResult result, out string outputFolder, out string stem, out double upf)
+        {
+            result = null; outputFolder = manifest.ResolvedOutputFolder(manifestDir); stem = StemFor(manifestPath); upf = 1.0;
             var cacheFolder = manifest.ResolvedCacheFolder(manifestDir);
-            var outputFolder = manifest.ResolvedOutputFolder(manifestDir);
 
             var missing = new List<string>();
             var sources = IntegrationCacheStore.LoadAll(manifest, cacheFolder, missing);
             if (missing.Count > 0)
                 ed.WriteMessage("\n{0} source(s) not yet extracted (run FTFINTEGRATEEXTRACT): {1}", missing.Count, string.Join(", ", missing.Take(10).ToArray()) + (missing.Count > 10 ? " ..." : string.Empty));
-            if (sources.Count == 0) { ed.WriteMessage("\nNothing to analyze -- the cache is empty."); return; }
+            if (sources.Count == 0) { ed.WriteMessage("\nNothing to analyze -- the cache is empty."); return false; }
 
-            var rules = CompareSession.RulesOrNull(doc.Database);
+            var rules = CompareSession.RulesOrNull(hostDb);
             var resolution = CompareProfile.Resolve(manifest.DefaultProfile, manifestDir, CompareSession.PluginDirectory(), rules);
             var profile = resolution.Profile;
             if (rules != null && resolution.Level != "BuiltIn") profile.ApplySurveyDefaultsFrom(rules);
 
-            IntegrationResult result;
             try { result = new IntegrationEngine(profile).Run(sources); }
-            catch (Exception ex) { ed.WriteMessage("\nAnalysis failed: {0}", ex.Message); return; }
+            catch (System.Exception ex) { ed.WriteMessage("\nAnalysis failed: {0}", ex.Message); return false; }
 
-            var upf = sources.Select(s => s.UnitsPerFoot).FirstOrDefault(u => u > 0);
+            upf = sources.Select(s => s.UnitsPerFoot).FirstOrDefault(u => u > 0);
             if (upf <= 0) upf = 1.0;
-            var stem = StemFor(manifestPath);
 
             try
             {
@@ -172,9 +222,9 @@ namespace FieldCodes.Cad.Integrate
                 ed.WriteMessage("\n\nResult: {0}", path);
                 ed.WriteMessage("\nReports written beside it ({0}, {1}, {2}).",
                     stem + IntegrationResultStore.SummarySuffix, stem + IntegrationResultStore.ReviewSuffix, stem + IntegrationResultStore.CrossRefSuffix);
-                ed.WriteMessage("\nReview with FTFINTEGRATEREVIEW; build the consolidated drawing with FTFINTEGRATEBUILD.");
+                return true;
             }
-            catch (IOException ex) { ed.WriteMessage("\nCould not write the result: {0}", ex.Message); }
+            catch (IOException ex) { ed.WriteMessage("\nCould not write the result: {0}", ex.Message); return false; }
         }
 
         /// <summary>Prints the analysis summary, the review queue and the point-number
@@ -187,7 +237,7 @@ namespace FieldCodes.Cad.Integrate
             var ed = doc.Editor;
 
             IntegrationManifest manifest; string manifestDir, manifestPath;
-            if (!LoadManifest(ed, out manifest, out manifestDir, out manifestPath)) return;
+            if (!ResolveManifest(ed, true, out manifest, out manifestDir, out manifestPath)) return;
             var outputFolder = manifest.ResolvedOutputFolder(manifestDir);
             var stem = StemFor(manifestPath);
 
@@ -214,17 +264,90 @@ namespace FieldCodes.Cad.Integrate
             if (result.PointNumbers.Count > 0) ed.WriteMessage("\n\n{0}", IntegrationReport.CrossReference(result));
         }
 
+        /// <summary>One command for the whole pipeline: pick the folder (or a manifest) once, then
+        /// extract every drawing, analyze, show the review summary, and -- when run in a blank drawing
+        /// made from the office template -- build the consolidated drawing and QC it. Run again in a
+        /// fresh template drawing to resume at BUILD: extraction skips what is already cached and the
+        /// analysis is re-read, so nothing is redone and nothing is selected drawing by drawing.</summary>
+        [CommandMethod("FTFINTEGRATE", CommandFlags.Modal)]
+        public void Orchestrate()
+        {
+            var doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            var ed = doc.Editor;
+
+            IntegrationManifest manifest; string manifestDir, manifestPath;
+            if (!ResolveManifest(ed, true, out manifest, out manifestDir, out manifestPath)) return;
+
+            ed.WriteMessage("\n\n-- EXTRACT --");
+            int failed;
+            ExtractAll(manifest, manifestDir, doc.Database, ed, out failed);
+
+            ed.WriteMessage("\n\n-- ANALYZE --");
+            IntegrationResult result; string outputFolder, stem; double upf;
+            if (!AnalyzeAndSave(manifest, manifestDir, manifestPath, doc.Database, ed, out result, out outputFolder, out stem, out upf)) return;
+
+            // BUILD needs a blank drawing from the office template. If this drawing qualifies, go on to
+            // build + QC; otherwise stop here with the result ready, so the surveyor opens a fresh
+            // template drawing and runs FTFINTEGRATE again (it resumes straight to BUILD).
+            var cdoc = CivApp.CivilDocument.GetCivilDocument(doc.Database);
+            if (cdoc == null)
+            {
+                ed.WriteMessage("\n\nAnalysis complete. Open a NEW drawing from your Civil 3D survey template and run FTFINTEGRATE again to build the consolidated drawing (extraction and analysis will not repeat).");
+                return;
+            }
+
+            ed.WriteMessage("\n\n-- BUILD --");
+            if (!IntegrationBuildService.Build(doc, result, outputFolder, stem, true, ed)) return;
+            ed.WriteMessage("\n\n-- QC --");
+            IntegrationBuildService.Qc(doc, result, ed);
+        }
+
         // ============================================================ shared helpers
 
-        private static string StemFor(string manifestPath)
+        internal static string StemFor(string manifestPath)
         {
             var stem = Path.GetFileNameWithoutExtension(manifestPath);
             return string.IsNullOrWhiteSpace(stem) ? "integration" : stem;
         }
 
-        private static bool LoadManifest(Editor ed, out IntegrationManifest manifest, out string manifestDir, out string manifestPath)
+        /// <summary>Resolves a manifest either from a folder of drawings (one pick, the whole batch --
+        /// no per-drawing selection) or from an existing manifest JSON. Folder mode writes a manifest
+        /// into the folder's own _ftf-integrate output folder and reuses it on later stages, so a
+        /// folder picked once drives extract, analyze, review, build and QC.</summary>
+        internal static bool ResolveManifest(Editor ed, bool allowFolder, out IntegrationManifest manifest, out string manifestDir, out string manifestPath)
         {
             manifest = null; manifestDir = string.Empty; manifestPath = string.Empty;
+
+            var mode = "Manifest";
+            if (allowFolder)
+            {
+                var kw = new PromptKeywordOptions("\nSource [Folder/Manifest] <Folder>: ", "Folder Manifest") { AllowNone = true };
+                kw.Keywords.Default = "Folder";
+                var ans = ed.GetKeywords(kw);
+                if (ans.Status != PromptStatus.OK && ans.Status != PromptStatus.None) return false;
+                mode = ans.Status == PromptStatus.OK ? ans.StringResult : "Folder";
+            }
+
+            if (mode == "Folder")
+            {
+                var typed = ed.GetString(new PromptStringOptions("\nFolder containing the site drawings: ") { AllowSpaces = true });
+                if (typed.Status != PromptStatus.OK || string.IsNullOrWhiteSpace(typed.StringResult)) return false;
+                var folder = typed.StringResult.Trim().Trim('"');
+                if (!Directory.Exists(folder)) { ed.WriteMessage("\nNo such folder: {0}", folder); return false; }
+                var outputFolder = Path.Combine(folder, "_ftf-integrate");
+                var cacheFolder = Path.Combine(outputFolder, "cache");
+                manifest = IntegrationManifest.FromFolder(folder, cacheFolder, outputFolder, CompareProfile.DefaultName);
+                if (manifest.Sources.Count == 0) { ed.WriteMessage("\nNo .dwg files directly in {0}.", folder); return false; }
+                Directory.CreateDirectory(outputFolder);
+                manifestPath = Path.Combine(outputFolder, "integration.json");
+                try { File.WriteAllText(manifestPath, manifest.ToJson()); }
+                catch (IOException ex) { ed.WriteMessage("\nCould not write the manifest: {0}", ex.Message); return false; }
+                manifestDir = outputFolder;
+                ed.WriteMessage("\n{0} drawing(s) found in {1}. Manifest: {2}", manifest.Sources.Count, folder, manifestPath);
+                return true;
+            }
+
             var open = ed.GetFileNameForOpen(new PromptOpenFileOptions("\nIntegration manifest (JSON)") { Filter = "Integration manifest (*.json)|*.json" });
             if (open.Status != PromptStatus.OK) return false;
             try { manifest = IntegrationManifest.Load(open.StringResult); }

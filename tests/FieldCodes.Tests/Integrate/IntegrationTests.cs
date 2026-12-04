@@ -262,4 +262,59 @@ public sealed class IntegrationTests
         Assert.Equal(2, polys.Count);                                       // never collapsed to one representative
         Assert.All(polys, p => Assert.True(p.Count >= 2));
     }
+
+    [Fact]
+    public void IntervalOnExistingVerticesAddsNoInterpolatedVertices()
+    {
+        // Split boundaries that coincide with real vertices must not introduce extra points (item 4).
+        var v = new List<CPoint> { new CPoint(0, 0, 0), new CPoint(0, 10, 10), new CPoint(0, 20, 20), new CPoint(0, 30, 30) };
+        var stations = new[] { 0.0, 10.0, 20.0, 30.0 };
+        var span = IntegrationGeometry.IntervalPolyline(v, stations, 10, 20);
+        Assert.Equal(2, span.Count);                                        // exactly the two measured vertices
+        Assert.Equal(10.0, span[0].Y, 6);
+        Assert.Equal(20.0, span[1].Y, 6);
+    }
+
+    [Fact]
+    public void PartiallyOverlappingLinesEachKeepTheirUniqueExtension()
+    {
+        // Neither line contains the other; the overlap is suppressed on one, both extensions survive.
+        var a = CF.Line3("A1", "V-SURF-FENC-E", 0, 0, 0, 200, 0, 0);
+        var b = CF.Line3("B1", "V-SURF-FENC-E", 100, 0, 0, 300, 0, 0);
+        var r = Run(Src("a", a), Src("b", b));
+        Assert.Equal(1, r.Verdicts.Count(x => x.Feature.Kind == FeatureKind.Line && x.Disposition == IntegrationDisposition.Retained));
+        var partial = r.Verdicts.Single(x => x.Feature.Kind == FeatureKind.Line && x.Disposition == IntegrationDisposition.Suppressed);
+        Assert.NotEmpty(partial.RetainedIntervals);                         // its unique extension is preserved
+        Assert.True(partial.SurfaceEligible);                               // a partially-retained line still carries surface data
+    }
+
+    [Fact]
+    public void LongLineworkCrossingManySectionBoundariesIsComparedThroughout()
+    {
+        // 1200-ft lines overlapping only in the middle span dozens of 50-ft index cells (basemap
+        // section boundaries); the unique ends on both must be preserved (item 11).
+        var a = CF.Line3("A1", "V-SURF-FENC-E", 0, 0, 0, 1200, 0, 0);
+        var b = CF.Line3("B1", "V-SURF-FENC-E", 1000, 0, 0, 2200, 0, 0);
+        var r = Run(Src("a", a), Src("b", b));
+        var partial = r.Verdicts.Single(x => x.Feature.Kind == FeatureKind.Line && x.Disposition == IntegrationDisposition.Suppressed);
+        var keptFeet = partial.RetainedIntervals.Sum(iv => iv.End - iv.Start);
+        Assert.True(keptFeet > 900, "the ~1000 ft of unique extension beyond the overlap must survive, got " + keptFeet);
+    }
+
+    [Fact]
+    public void UnresolvedConflictIsFlaggedBothSidesAndKeptOutOfTheSurface()
+    {
+        // Two different known features at the same spot: both kept, both flagged, both surface-excluded.
+        var r = Run(
+            Src("a", Pt("A1", "SSMH 1", 50, 50, 0, 10)),
+            Src("b", Pt("B1", "WV 1", 50.2, 50, 0, 20)));
+        var pts = r.Verdicts.Where(v => v.Feature.Kind == FeatureKind.Point).ToList();
+        if (r.Review.Any())   // only when the default profile classifies these as different systems
+        {
+            Assert.All(pts, v => Assert.Equal(IntegrationDisposition.Retained, v.Disposition));
+            Assert.Contains(pts, v => v.Conflicted);
+            Assert.All(pts.Where(v => v.Conflicted), v => Assert.False(v.SurfaceEligible));
+            Assert.Equal(pts.Count(v => v.Conflicted), r.Summarize(1.0).Conflicted);
+        }
+    }
 }

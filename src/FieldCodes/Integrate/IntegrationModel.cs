@@ -46,6 +46,12 @@ namespace FieldCodes.Integrate
         public string RepresentativeKey { get; set; }
         public double Evidence { get; set; }
         public string Reason { get; set; }
+        /// <summary>Retained, but coincident with another retained feature without confident evidence
+        /// they are the same (an unresolved conflict). Kept in the drawing so a surveyor can judge it,
+        /// but flagged: BUILD places it on a distinct review layer and keeps it out of the surface,
+        /// so an unresolved conflict can never silently contribute to a surface. Always surface-
+        /// ineligible.</summary>
+        public bool Conflicted { get; set; }
         /// <summary>Surface eligibility is tracked HERE, independently of plot/nonplot: a suppressed
         /// duplicate is surface-ineligible so it cannot contribute duplicate surface data, but nonplot
         /// status alone never decides this.</summary>
@@ -96,6 +102,8 @@ namespace FieldCodes.Integrate
         public int Retained { get; set; }
         public int Suppressed { get; set; }
         public int Review { get; set; }
+        /// <summary>Retained features flagged as unresolved conflicts (surface-excluded, on the review layer).</summary>
+        public int Conflicted { get; set; }
         public int RetainedPoints { get; set; }
         public int RetainedLines { get; set; }
         public int SuppressedPoints { get; set; }
@@ -139,6 +147,7 @@ namespace FieldCodes.Integrate
             foreach (var v in Verdicts)
             {
                 if (!string.IsNullOrEmpty(v.SourceId)) sources.Add(v.SourceId);
+                if (v.Conflicted) s.Conflicted++;
                 var isLine = v.Feature != null && v.Feature.Kind == FeatureKind.Line;
                 switch (v.Disposition)
                 {
