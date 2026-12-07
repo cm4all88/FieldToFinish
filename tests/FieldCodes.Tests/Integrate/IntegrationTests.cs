@@ -317,4 +317,58 @@ public sealed class IntegrationTests
             Assert.Equal(pts.Count(v => v.Conflicted), r.Summarize(1.0).Conflicted);
         }
     }
+
+    // ------------------------------------------------------------------ cross-source only (no drawing vs itself)
+
+    [Fact]
+    public void NearbyDistinctFeaturesInTheSameDrawingAreAllPreserved()
+    {
+        // A manhole rim and invert at the same XY with different elevations, plus a second nearby
+        // structure -- all legitimate within one survey. None may match, suppress or flag another.
+        var r = Run(Src("a",
+            Pt("A1", "SSMH", 50, 50, 100.0, 10),
+            Pt("A2", "SSMH", 50, 50, 92.0, 11),     // same XY, different Z (rim vs invert)
+            Pt("A3", "SSMH", 50.3, 50, 99.5, 12))); // 0.3 ft away
+        Assert.Equal(3, r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Retained));
+        Assert.DoesNotContain(r.Verdicts, v => v.Disposition == IntegrationDisposition.Suppressed);
+        Assert.DoesNotContain(r.Verdicts, v => v.Conflicted);
+        Assert.Empty(r.Review);   // no within-drawing discrepancies at all
+    }
+
+    [Fact]
+    public void OverlappingLineworkInTheSameDrawingIsNotSuppressed()
+    {
+        var r = Run(Src("a",
+            CF.Line3("L1", "V-SURF-FENC-E", 0, 0, 0, 100, 0, 0),
+            CF.Line3("L2", "V-SURF-FENC-E", 0, 0, 0, 100, 0, 0)));   // identical overlap, same drawing
+        Assert.Equal(2, r.Verdicts.Count(v => v.Feature.Kind == FeatureKind.Line && v.Disposition == IntegrationDisposition.Retained));
+        Assert.DoesNotContain(r.Verdicts, v => v.Disposition == IntegrationDisposition.Suppressed);
+    }
+
+    [Fact]
+    public void CrossSourceDuplicatesAndDiscrepanciesStillWork()
+    {
+        // Same monument in two different drawings, different measured elevation -> still flagged.
+        var r = Run(
+            Src("a", Pt("A1", "SSMH", 50, 50, 100.0, 10)),
+            Src("b", Pt("B1", "SSMH", 50, 50, 92.0, 20)));
+        Assert.Contains(r.Review, x => x.Kind == "elevation-discrepancy");
+        // and a plain cross-source duplicate still suppresses one side
+        var r2 = Run(
+            Src("a", CF.Line3("L1", "V-SURF-FENC-E", 0, 0, 0, 100, 0, 0)),
+            Src("b", CF.Line3("L2", "V-SURF-FENC-E", 0, 0, 0, 100, 0, 0)));
+        Assert.Equal(1, r2.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Suppressed));
+    }
+
+    [Fact]
+    public void InternalQcModeIsOptInAndComparesWithinSource()
+    {
+        // The same within-drawing overlap, but with the opt-in internal-QC pass enabled: now the
+        // duplicate IS detected. Proves the behaviour is available but off by default.
+        var eng = new IntegrationEngine(Profile(), 50.0, compareWithinSource: true);
+        var r = eng.Run(new[] { Src("a",
+            CF.Line3("L1", "V-SURF-FENC-E", 0, 0, 0, 100, 0, 0),
+            CF.Line3("L2", "V-SURF-FENC-E", 0, 0, 0, 100, 0, 0)) });
+        Assert.Equal(1, r.Verdicts.Count(v => v.Disposition == IntegrationDisposition.Suppressed));
+    }
 }

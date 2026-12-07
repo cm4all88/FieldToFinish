@@ -110,6 +110,13 @@ namespace FieldCodes.Integrate
         public int PartialLines { get; set; }
         public int PointNumberCollisions { get; set; }
         public int CoordinateMismatches { get; set; }
+        /// <summary>Review breakdown (item 11): individual conflict pairs, the distinct features those
+        /// pairs touch, and how many pairs are within one drawing vs across different sources. With the
+        /// default cross-source-only matching, InternalReviewPairs should be 0.</summary>
+        public int ReviewPairs { get; set; }
+        public int ReviewUniqueFeatures { get; set; }
+        public int InternalReviewPairs { get; set; }
+        public int CrossSourceReviewPairs { get; set; }
         public double FootageSuppressed { get; set; }
         public double FootageRetained { get; set; }
 
@@ -169,7 +176,17 @@ namespace FieldCodes.Integrate
             }
             s.Sources = sources.Count;
             s.PointNumberCollisions = 0;
-            foreach (var ri in Review) if (ri.Kind == "point-number-collision") s.PointNumberCollisions++;
+            s.ReviewPairs = Review.Count;
+            var affected = new HashSet<string>();
+            foreach (var ri in Review)
+            {
+                if (ri.Kind == "point-number-collision") s.PointNumberCollisions++;
+                var internalPair = !string.IsNullOrEmpty(ri.OtherSourceId) && string.Equals(ri.SourceId, ri.OtherSourceId, System.StringComparison.OrdinalIgnoreCase);
+                if (internalPair) s.InternalReviewPairs++; else s.CrossSourceReviewPairs++;
+                if (!string.IsNullOrEmpty(ri.Handle)) affected.Add((ri.SourceId ?? "") + "|" + ri.Handle);
+                if (!string.IsNullOrEmpty(ri.OtherHandle)) affected.Add((ri.OtherSourceId ?? "") + "|" + ri.OtherHandle);
+            }
+            s.ReviewUniqueFeatures = affected.Count;
             return s;
         }
     }

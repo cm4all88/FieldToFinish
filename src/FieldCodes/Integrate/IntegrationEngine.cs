@@ -24,12 +24,18 @@ namespace FieldCodes.Integrate
         private readonly CompareProfile _profile;
         private readonly FeatureClassifier _classifier;
         private readonly double _cell;
+        private readonly bool _withinSource;
 
-        public IntegrationEngine(CompareProfile profile, double cellSize = 50.0)
+        /// <param name="compareWithinSource">OFF by default: integration reconciles features ACROSS
+        /// source drawings, never a drawing against itself -- two distinct, nearby features in one
+        /// survey are legitimate and must never match, suppress or flag each other. Turn it on only for
+        /// an explicit internal-QC pass of a single drawing.</param>
+        public IntegrationEngine(CompareProfile profile, double cellSize = 50.0, bool compareWithinSource = false)
         {
             _profile = profile ?? CompareProfile.CreateDefault();
             _classifier = new FeatureClassifier(_profile);
             _cell = cellSize;
+            _withinSource = compareWithinSource;
         }
 
         public IntegrationResult Run(IList<IntegrationSource> sources)
@@ -115,6 +121,7 @@ namespace FieldCodes.Integrate
                 foreach (var n in grid.QueryFeatures(Box2.Of(f.Position).Expand(searchTol)))
                 {
                     if (ReferenceEquals(n, f) || assigned.ContainsKey(n)) continue;
+                    if (!_withinSource && owner[n] == owner[f]) continue;   // reconcile ACROSS sources only; a drawing is never compared to itself
                     string kind; double ev;
                     var rel = Relate(f, n, upf, out ev, out kind);
                     if (rel == Rel.Duplicate)
@@ -245,7 +252,9 @@ namespace FieldCodes.Integrate
                 var offTol = Feet(_profile.LineOffsetTolerance(_profile.Category(l.Class.Category)), upf);
                 var angTol = _profile.AngleTolerance(_profile.Category(l.Class.Category));
                 var candidates = grid.QueryFeatures(l.Bounds.Expand(offTol * 4))
-                    .Where(c => !ReferenceEquals(c, l) && retained.Contains(c) && Equivalent(l, c))
+                    .Where(c => !ReferenceEquals(c, l) && retained.Contains(c)
+                                && (_withinSource || owner[c] != owner[l])   // coverage only from OTHER sources
+                                && Equivalent(l, c))
                     .ToList();
 
                 double total;
