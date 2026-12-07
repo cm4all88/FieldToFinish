@@ -26,6 +26,8 @@ namespace FieldCodes.Integrate
         private readonly double _cell;
         private readonly bool _withinSource;
 
+        /// <param name="profile">Tolerances and classification rules; the built-in default if null.</param>
+        /// <param name="cellSize">Spatial-index cell size in drawing units.</param>
         /// <param name="compareWithinSource">OFF by default: integration reconciles features ACROSS
         /// source drawings, never a drawing against itself -- two distinct, nearby features in one
         /// survey are legitimate and must never match, suppress or flag each other. Turn it on only for
